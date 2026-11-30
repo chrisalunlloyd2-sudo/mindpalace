@@ -89,7 +89,11 @@ prove the full pipeline is green without shipping, then `--cut` to publish.
   `DeterministicSeed`, `GenomeControl`.
 - **audio/** — `AudioEngine`, `MusicEngine`, `StepSequencer`.
 - **economy/** — `DePIN`, `Wallet`, `Blackboard`.
-- **backup/** — `Telemetry` (event ledger), `MemoryManager`, `BackupManager`.
+- **backup/** — `Telemetry` (event ledger), `MemoryManager`, `BackupManager`,
+  `DiskBudget` (t_f287bbda: per-category size/count budgets + rotation for
+  chat_logs/, screenshots/, evolution/, game_console.log cap; sysprop-tunable
+  via `mindpalace.disk.*`; live mode only — wired in GameEngine init + a
+  30 s rotation pass in update(); selftest case exercises it on scratch dirs).
 - **deploy/** — `LiveUpdateManager`, `PatchManager`, `DeployManager`,
   `AnimationSystem`.
 

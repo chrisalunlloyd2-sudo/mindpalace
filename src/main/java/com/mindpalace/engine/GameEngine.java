@@ -109,6 +109,14 @@ public class GameEngine {
     private double evolveTimer = 0.0;
     private double controlPollTimer = 0;   // throttles the genome control-file poll
     private double refreshTimer = 0.0;
+
+    // t_f287bbda: disk budgets + rotation for on-disk artifacts (chat dailies,
+    // screenshots, evolution archive, game_console.log cap). Live mode only —
+    // --demo is hermetic (temp dataRoot) and never constructs it; --selftest
+    // exercises its own instance on a scratch dir.
+    private com.mindpalace.backup.DiskBudget diskBudget;
+    private double diskBudgetTimer = 0.0;
+    private static final double DISK_BUDGET_INTERVAL = 30.0; // seconds between passes
     private static final double EVOLVE_INTERVAL = 30.0; // seconds per tick
     private static final int EVOLVE_GENERATIONS_PER_TICK = 8; // GA loop iterations per tick
     private static final double REFRESH_INTERVAL = 120.0; // seconds between population refreshes
@@ -580,6 +588,27 @@ public class GameEngine {
         // Self-managing memory + never-make-code-twice DB (needed by agents).
         memoryManager = new MemoryManager(java.nio.file.Path.of(dataRoot, "mindpalace_memory").toString()); // #49
         memoryManager.start();
+
+        // t_f287bbda: disk-budget rotation. Roots follow the writers: chat_logs/,
+        // screenshots/ and game_console.log are CWD-relative exactly where the game
+        // and scripts write them; the memory dir (evolution/ inside) is the session
+        // dataRoot. Live mode only — demo is hermetic, selftest builds its own.
+        // First pass runs now (work is batched + bounded, ~a dozen deletes max).
+        if (!demoMode && !selfTest) {
+            diskBudget = new com.mindpalace.backup.DiskBudget(telemetry);
+            diskBudget.setRoots(
+                java.nio.file.Path.of("chat_logs"),
+                java.nio.file.Path.of("screenshots"),
+                java.nio.file.Path.of(dataRoot, "mindpalace_memory"),
+                java.nio.file.Path.of("game_console.log"));
+            diskBudget.runAll();
+            System.out.println("[DiskBudget] rotation wired — chat<=" +
+                com.mindpalace.backup.DiskBudget.DEFAULT_CHAT_LOG_MAX_FILES
+                + ", shots<=" + com.mindpalace.backup.DiskBudget.DEFAULT_SCREENSHOT_MAX_FILES
+                + ", evolution<=" + (com.mindpalace.backup.DiskBudget.DEFAULT_EVOLUTION_MAX_BYTES >> 20) + "MB"
+                + ", console cap " + (com.mindpalace.backup.DiskBudget.DEFAULT_CONSOLE_LOG_MAX_BYTES >> 20) + "MB"
+                + " (sysprop-overridable)");
+        }
 
         // Start LLM agents from SIMS1337
         agentManager = new AgentManager();
@@ -1292,6 +1321,17 @@ public class GameEngine {
 
         // Continuous genetic-audio evolution — evolve the music in the background
         updateEvolution(dt);
+
+        // t_f287bbda: paced disk-budget rotation pass (batched deletes, ~free
+        // when at budget; failures defer to the next pass, never crash).
+        diskBudgetTimer -= dt;
+        if (diskBudget != null && diskBudgetTimer <= 0) {
+            diskBudgetTimer = DISK_BUDGET_INTERVAL;
+            try { diskBudget.runAll(); }
+            catch (RuntimeException e) {
+                System.err.println("[DiskBudget] pass error (suppressed): " + e);
+            }
+        }
         updateParticleDemo((float) dt);
 
         // F12 — screenshot (agent "sees" the game)
@@ -6227,6 +6267,14 @@ public class GameEngine {
             + " hud slot overlap gate (5 primaries pairwise-disjoint + in frame, teleport in frame)");
         if (hudOk) pass++; else fail++;
 
+        // t_f287bbda — disk budgets + rotation (pure-JVM, no GLFW dependency:
+        // scratch dirs under java.io.tmpdir, tiny budgets to force rotation).
+        boolean diskOk = testDiskBudget();
+        System.out.println((diskOk ? "PASS" : "FAIL")
+            + " disk budgets (chat/screenshots count rotation, evolution byte "
+            + "rotation, console cap without size-reset drift, deferred no-crash)");
+        if (diskOk) pass++; else fail++;
+
         System.out.println("===== RESULT: " + pass + " passed, " + fail + " failed ====");
         if (fail > 0) System.exit(1);
         // Clean exit after a PASSING selftest so `dev.sh selftest` / CI chains
@@ -6235,6 +6283,154 @@ public class GameEngine {
         System.out.println("[selftest] all green — exiting.");
         cleanup();
         System.exit(0);
+    }
+
+    /**
+     * t_f287bbda — exercise DiskBudget end-to-end on scratch dirs under
+     * java.io.tmpdir: count budgets (chat/screenshots), byte budget
+     * (evolution), console cap with out-of-band size-reset safety (spec-b),
+     * locked-file resilience via the deferred queue (spec-c), convergence to
+     * a no-op steady state, and event logging (spec-d).
+     */
+    private boolean testDiskBudget() {
+        boolean ok = true;
+        try {
+            java.nio.file.Path root = java.nio.file.Files.createTempDirectory("mp-diskbudget");
+            com.mindpalace.backup.DiskBudget db2 =
+                new com.mindpalace.backup.DiskBudget(null); // stdout-only events
+            db2.setBudgets(3, 3, 400L, 100L); // tiny budgets force every rotation
+            db2.setRoots(root.resolve("chat_logs"), root.resolve("screenshots"),
+                root.resolve("memory"), root.resolve("game_console.log"));
+
+            // Seed: 5 chat dailies (2 must fall), protected legacy chat.jsonl,
+            // 5 screenshots (2 must fall), 6 evolution gens @100 B (cap 400 →
+            // shed 200), an over-cap console log.
+            for (int i = 0; i < 5; i++)
+                seed(root.resolve("chat_logs/chat-2026-01-0" + (i + 1) + ".jsonl"), 10 + i);
+            seed(root.resolve("chat_logs/chat.jsonl"), 999);   // must survive
+            for (int i = 0; i < 5; i++)
+                seed(root.resolve("screenshots/shot_000" + i + ".png"), 10 + i);
+            for (int i = 0; i < 6; i++) {
+                seed(root.resolve("memory/evolution/gen-" + i + ".json"), 50);
+                seed(root.resolve("memory/evolution/gen-" + i + ".wav"), 50);
+            }
+            seed(root.resolve("memory/evolution/best.json"), 40);    // protected
+            seed(root.resolve("memory/evolution/best.wav"), 40);     // protected
+            seed(root.resolve("memory/evolution/control.json"), 20); // protected
+            seed(root.resolve("game_console.log"), 250);       // > cap 100
+
+            int first = db2.runAll();
+
+            // Spec-a: every category at/below budget after rotation (+protected
+            // survivors intact). MAX_DELETES_PER_PASS may leave a remainder for
+            // the next pass — convergence is asserted further down.
+            int chatLeft = 0, chatLegacy = 0, shotsLeft = 0, bestAlive = 0;
+            long evoBytes = 0;
+            try (var s = java.nio.file.Files.list(root.resolve("chat_logs"))) {
+                for (java.nio.file.Path p : s.collect(java.util.stream.Collectors.toList())) {
+                    if (p.getFileName().toString().equals("chat.jsonl")) chatLegacy++;
+                    else chatLeft++;
+                }
+            }
+            try (var s = java.nio.file.Files.list(root.resolve("screenshots"))) {
+                shotsLeft = (int) s.count();
+            }
+            bestAlive = java.nio.file.Files.exists(root.resolve("memory/evolution/best.json")) ? 1 : 0;
+            try (var s = java.nio.file.Files.list(root.resolve("memory/evolution"))) {
+                for (java.nio.file.Path p : s.collect(java.util.stream.Collectors.toList())) {
+                    if (p.getFileName().toString().startsWith("gen-")
+                        && (p.getFileName().toString().endsWith(".json")
+                            || p.getFileName().toString().endsWith(".wav"))) {
+                        evoBytes += java.nio.file.Files.size(p);
+                    }
+                }
+            }
+            boolean budgetsOk = chatLeft <= 3 && chatLegacy == 1 && shotsLeft <= 3
+                && bestAlive == 1 && evoBytes <= 400L;
+            System.out.println((budgetsOk ? "PASS" : "FAIL")
+                + "   disk: budgets hold (chat=" + chatLeft + "/3, shots=" + shotsLeft
+                + "/3, evo=" + evoBytes + "B/400B, chat.jsonl kept=" + (chatLegacy == 1)
+                + ", best.json kept=" + (bestAlive == 1) + ")");
+            ok &= budgetsOk;
+
+            // Spec-b: console log truncated to 0, then re-seeded (simulating the
+            // ops scripts' out-of-band size resets) — next pass must cap it again
+            // with NO budget drift (fresh size read every pass).
+            boolean cappedOnce = java.nio.file.Files.size(root.resolve("game_console.log")) == 0;
+            seed(root.resolve("game_console.log"), 250);
+            db2.runAll();
+            boolean cappedAgain = java.nio.file.Files.size(root.resolve("game_console.log")) == 0;
+            System.out.println((cappedOnce && cappedAgain ? "PASS" : "FAIL")
+                + "   disk: console cap handles out-of-band size resets without drift");
+            ok &= cappedOnce && cappedAgain;
+
+            // Spec-c: a deletion-resistant file (read-only attribute — the
+            // deterministic Windows analogue of a Defender-scan hold; an in-process
+            // FileChannel does NOT block NIO deletes due to FILE_SHARE_DELETE)
+            // must not crash the pass — it defers into the queue when it is an
+            // actual rotation target (category pushed over cap by extra files).
+            java.nio.file.Path locked = root.resolve("screenshots/shot_9999.png");
+            seed(locked, 5);
+            for (int i = 0; i < 9; i++)
+                seed(root.resolve("screenshots/extra_" + i + ".png"), 5);
+            boolean readOnlySet = locked.toFile().setReadOnly();
+            int before = db2.deferredCount();
+            boolean noCrash = true;
+            try {
+                int pass3 = db2.runAll();   // must never throw out of here
+                boolean deferredOk = !readOnlySet || db2.deferredCount() > before;
+                System.out.println((noCrash && deferredOk ? "PASS" : "FAIL")
+                    + "   disk: rotation survives locked file (readOnly=" + readOnlySet
+                    + ", deferred=" + (db2.deferredCount() - before) + " new, actions=" + pass3 + ")");
+                noCrash = noCrash && deferredOk;
+            } catch (Exception e) {
+                System.out.println("FAIL   disk: locked-file probe threw: " + e);
+                noCrash = false;
+            } finally {
+                locked.toFile().setWritable(true); // so scratch cleanup below works
+            }
+            ok &= noCrash;
+
+            // Convergence: passes drain the deferred queue; once at budget the
+            // steady state is a pure no-op (0 actions) — no repeat churn.
+            int guard = 0;
+            while (db2.deferredCount() > 0 && guard++ < 5) db2.runAll();
+            int noop = db2.runAll();
+            System.out.println((noop == 0 ? "PASS" : "FAIL")
+                + "   disk: converged to budget — at-budget pass deletes nothing (" + noop + ")");
+            ok &= noop == 0;
+
+            // Spec-d: rotation events logged — first pass had real actions.
+            System.out.println((first > 0 ? "PASS" : "FAIL")
+                + "   disk: first-pass rotation events logged (actions=" + first + ")");
+            ok &= first > 0;
+
+            deleteRecursively(root);
+        } catch (Exception e) {
+            System.out.println("FAIL disk budgets: unexpected " + e);
+            return false;
+        }
+        return ok;
+    }
+
+    /** Seed a test file with exactly {@code n} bytes. */
+    private static void seed(java.nio.file.Path p, int n) {
+        try {
+            java.nio.file.Files.createDirectories(p.getParent());
+            byte[] b = new byte[n];
+            java.util.Arrays.fill(b, (byte) ('0' + (n % 10)));
+            java.nio.file.Files.write(p, b);
+        } catch (Exception e) { throw new RuntimeException(e); }
+    }
+
+    /** Recursive delete for test scratch dirs; best-effort, never throws. */
+    private static void deleteRecursively(java.nio.file.Path root) {
+        try (var s = java.nio.file.Files.walk(root)) {
+            s.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                try { java.nio.file.Files.deleteIfExists(p); }
+                catch (java.io.IOException ignored) {}
+            });
+        } catch (java.io.IOException ignored) {}
     }
 
     /**
