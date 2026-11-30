@@ -1319,7 +1319,9 @@ public class AgentManager {
             // TOOL_MODEL pinned, NOT routedModel: #134 flash routing keeps
             // routedModel on the cheapest lane for trivial cycles, but a file
             // fix is real tool work (same coherence rationale as toolRoundModel).
-            String fixed = ollama.chat(TOOL_MODEL, ctx(TOOL_MODEL) + "\n" + prompt, "");
+            // step 193: the CODE lane's elected adapter (when imported + active) rides the wire.
+            String fixed = ollama.chat(TOOL_MODEL, ctx(TOOL_MODEL) + "\n" + prompt, "",
+                liveAdapterOverride(com.mindpalace.agent.sims.AdapterType.CODE));
             // #130: the fix attempt just burned real GPU time — tax it.
             chargeComputeTax("Explorer", prompt, fixed);
             if (fixed == null || fixed.isEmpty() || fixed.equals(content)) return false;
@@ -1406,6 +1408,21 @@ public class AgentManager {
     boolean flashLaneActive() { return flashLaneActive; }
 
     /**
+     * #354 → NEXT_STEPS_151_250 step 193: the REAL adapter tag a live call for
+     * this lane should override onto (the elected+active adapter's registered
+     * import), or null — then the base model serves the round exactly as before.
+     * A null return keeps the historical behavior bit-for-bit; a non-null tag is
+     * filtered by the local-only firewall inside OllamaClient.
+     */
+    String liveAdapterOverride(com.mindpalace.agent.sims.AdapterType lane) {
+        try {
+            return lora.liveWireModel(lane);
+        } catch (RuntimeException e) {
+            return null; // never let adapter bookkeeping kill a round
+        }
+    }
+
+    /**
      * #102: one tool round-trip; writes (edit/create/delete) only when the
      * quorum approved the tool-permission proposal — otherwise read_file-only.
      * On completion it directly invokes the critic (runCritic) as a
@@ -1430,7 +1447,9 @@ public class AgentManager {
             msgs.add(Map.of("role", "user", "content", context + "\n\nTake ONE concrete action using your tools."));
 
             // #400/#401: the lane flag rides with the round — trivial rounds are capped.
-            OllamaClient.ToolResult tr = ollama.chatWithTools(toolModel, msgs, roundTools, flashLaneActive);
+            // step 193: the CODE lane's elected adapter (when imported + active) rides the wire.
+            OllamaClient.ToolResult tr = ollama.chatWithTools(toolModel, msgs, roundTools, flashLaneActive,
+                liveAdapterOverride(com.mindpalace.agent.sims.AdapterType.CODE));
             // #130: the round just burned real GPU time — tax it (Explorer's
             // wallet, the same participant #97 awards tool rounds to).
             if (tr != null) {
@@ -1497,7 +1516,8 @@ public class AgentManager {
             feedback.add(Map.of("role", "user", "content",
                 "You just took the actions shown above. In ONE line: what did you "
                 + "learn from the results, and what is the next concrete step?"));
-            OllamaClient.ToolResult sr = ollama.chatWithTools(toolModel, feedback, List.<com.google.gson.JsonObject>of());
+            OllamaClient.ToolResult sr = ollama.chatWithTools(toolModel, feedback, List.<com.google.gson.JsonObject>of(),
+                false, liveAdapterOverride(com.mindpalace.agent.sims.AdapterType.CODE));
             // #130: the synthesis call is taxed like every other Ollama call.
             if (sr != null) {
                 chargeComputeTax("Explorer", feedback.toString(), sr.content);

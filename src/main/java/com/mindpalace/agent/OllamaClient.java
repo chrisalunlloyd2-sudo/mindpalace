@@ -11,7 +11,17 @@ import java.util.concurrent.TimeUnit;
  * Chat completions, model listing, embedding generation.
  */
 public class OllamaClient {
-    private static final String BASE = "http://localhost:11434/api";
+    /**
+     * API base. Defaults to the standard local serve; `-Dmindpalace.ollama.base`
+     * overrides it (selftest/seam only — the loopback stub gate uses this to
+     * capture wire bodies). Read PER CALL via {@link #base()} — a static final
+     * would freeze at first class-load, before a selftest case could point it
+     * at its loopback stub (2026-11-29 wave-10 ordering lesson). The firewall
+     * (assertLocalModel) still validates MODEL tags, not the host.
+     */
+    private static String base() {
+        return System.getProperty("mindpalace.ollama.base", "http://localhost:11434") + "/api";
+    }
     private final OkHttpClient http;
     private final Gson gson = new Gson();
 
@@ -134,7 +144,7 @@ public class OllamaClient {
         try {
             JsonObject b = new JsonObject();
             b.addProperty("model", model);
-            Request r = new Request.Builder().url(BASE + "/show")
+            Request r = new Request.Builder().url(base() + "/show")
                 .post(RequestBody.create(b.toString(), MediaType.parse("application/json"))).build();
             try (Response resp = http.newCall(r).execute()) {
                 if (resp.isSuccessful() && resp.body() != null) {
@@ -284,7 +294,7 @@ public class OllamaClient {
                 b.addProperty("prompt", "");
                 b.addProperty("stream", false);
                 b.addProperty("keep_alive", 0);
-                Request r = new Request.Builder().url(BASE + "/generate")
+                Request r = new Request.Builder().url(base() + "/generate")
                     .post(RequestBody.create(b.toString(), MediaType.parse("application/json"))).build();
                 try (Response resp = http.newCall(r).execute()) { /* best effort */ }
             } catch (IOException ignored) { /* eviction is best effort; the next load still works */ }
@@ -303,7 +313,7 @@ public class OllamaClient {
     /** Check if Ollama is reachable. */
     public boolean isAvailable() {
         try {
-            Request r = new Request.Builder().url(BASE + "/tags").get().build();
+            Request r = new Request.Builder().url(base() + "/tags").get().build();
             try (Response resp = http.newCall(r).execute()) {
                 return resp.isSuccessful();
             }
@@ -316,7 +326,7 @@ public class OllamaClient {
     public List<String> listModels() {
         List<String> models = new ArrayList<>();
         try {
-            Request r = new Request.Builder().url(BASE + "/tags").get().build();
+            Request r = new Request.Builder().url(base() + "/tags").get().build();
             try (Response resp = http.newCall(r).execute()) {
                 if (resp.body() == null) return models;
                 JsonObject obj = gson.fromJson(resp.body().string(), JsonObject.class);
@@ -392,7 +402,7 @@ public class OllamaClient {
             return withGate(() -> {
                 evictPreviousModelLocked(wireModel);
                 Request r = new Request.Builder()
-                    .url(BASE + "/chat")
+                    .url(base() + "/chat")
                     .post(RequestBody.create(body.toString(), MediaType.parse("application/json")))
                     .build();
                 try (Response resp = http.newCall(r).execute()) {
@@ -428,6 +438,14 @@ public class OllamaClient {
         return chat(model, msgs, null);
     }
 
+    /** step 193: completion with an optional real adapter tag (null/blank = base). */
+    public String chat(String model, String systemPrompt, String userMessage, String modelOverride) {
+        List<Map<String, String>> msgs = new ArrayList<>();
+        msgs.add(Map.of("role", "system", "content", systemPrompt));
+        msgs.add(Map.of("role", "user", "content", userMessage));
+        return chat(model, msgs, null, modelOverride);
+    }
+
     /**
      * A single tool-calling round-trip. Returns the assistant's text reply AND
      * any tool_calls it requested (name + JSON arguments). This is the missing
@@ -442,14 +460,31 @@ public class OllamaClient {
     /** #400/#401: tool round with the flash-lane flag (caps the round at FLASH_BUDGET). */
     public ToolResult chatWithTools(String model, List<Map<String, String>> messages, List<JsonObject> tools,
                                     boolean flashLane) {
-        assertLocalModel(model); // #135 H44: quota firewall on every call path
+        return chatWithTools(model, messages, tools, flashLane, null);
+    }
+
+    /**
+     * #354 → NEXT_STEPS_151_250 step 193: tool round with an OPTIONAL real adapter
+     * tag (null/blank = base model). The tag goes through {@link #resolveWireModel},
+     * so the local-only firewall applies to the override exactly as it does in
+     * {@code chat(..., modelOverride)}.
+     */
+    public ToolResult chatWithTools(String model, List<Map<String, String>> messages, List<JsonObject> tools,
+                                    boolean flashLane, String modelOverride) {
+        String wireModel = resolveWireModel(model, modelOverride);
+        assertLocalModel(wireModel); // #135 H44: quota firewall on every call path
         JsonObject body = new JsonObject();
-        body.addProperty("model", model);
+        body.addProperty("model", wireModel);
         body.addProperty("stream", false);
         // Same one-hot keep-alive policy as chat().
         applyKeepAlive(body);
-        applyOptions(body, model, flashLane);
+        applyOptions(body, wireModel, flashLane);
+        buildToolBody(body, messages, tools);
+        return postToolRound(body);
+    }
 
+    /** Shared: assemble messages/tools into the tool-round request body. */
+    private void buildToolBody(JsonObject body, List<Map<String, String>> messages, List<JsonObject> tools) {
         JsonArray msgs = new JsonArray();
         for (Map<String, String> m : messages) {
             JsonObject msg = new JsonObject();
@@ -473,12 +508,15 @@ public class OllamaClient {
             for (JsonObject t : tools) tarr.add(t);
             body.add("tools", tarr);
         }
+    }
 
+    /** Shared: execute one tool round-trip against /chat (withGate + quota). */
+    private ToolResult postToolRound(JsonObject body) {
         try {
             return withGate(() -> {
-                evictPreviousModelLocked(model);
+                evictPreviousModelLocked(body.get("model").getAsString());
                 Request r = new Request.Builder()
-                    .url(BASE + "/chat")
+                    .url(base() + "/chat")
                     .post(RequestBody.create(body.toString(), MediaType.parse("application/json")))
                     .build();
                 try (Response resp = http.newCall(r).execute()) {
@@ -486,7 +524,7 @@ public class OllamaClient {
                     JsonObject result = gson.fromJson(resp.body().string(), JsonObject.class);
                     JsonObject msg = result.getAsJsonObject("message");
                     String content = (msg.has("content") && !msg.get("content").isJsonNull()) ? msg.get("content").getAsString() : "";
-                    if (content.length() > 0) recordQuota(model, content.length()); // #136 H46
+                    if (content.length() > 0) recordQuota(body.get("model").getAsString(), content.length()); // #136 H46
                     List<ToolCall> calls = new ArrayList<>();
                     if (msg.has("tool_calls")) {
                         for (JsonElement el : msg.getAsJsonArray("tool_calls")) {
@@ -548,7 +586,7 @@ public class OllamaClient {
         if (MULTI_RESIDENT) body.addProperty("keep_alive", "5m");
         try {
             Request r = new Request.Builder()
-                .url(BASE + "/embeddings")
+                .url(base() + "/embeddings")
                 .post(RequestBody.create(body.toString(), MediaType.parse("application/json")))
                 .build();
             try (Response resp = http.newCall(r).execute()) {

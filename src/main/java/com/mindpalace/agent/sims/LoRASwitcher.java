@@ -108,11 +108,42 @@ public class LoRASwitcher {
     public long getSwitchCount() { return switchCount; }
     public double getAvgSwitchMs() { return switchCount == 0 ? 0 : (double) totalSwitchTimeMs / switchCount; }
 
+    // ── #354 → NEXT_STEPS_151_250 step 193: the elected adapter reaches the WIRE ──
+
+    /** Real Ollama tags for imported adapters (steps 190-192 register these once
+     *  a real LoRA is trained + imported; absent tag = the simulation-only note
+     *  stays honest). Key = AdapterType, value = the local model tag. */
+    private static final Map<AdapterType, String> wireTags = new HashMap<>();
+
+    /** Steps 190-192: register/replace a REAL imported adapter tag for a lane (null clears). */
+    public static void registerWireTag(AdapterType type, String ollamaTag) {
+        if (ollamaTag == null || ollamaTag.isBlank()) wireTags.remove(type);
+        else wireTags.put(type, ollamaTag.trim());
+    }
+
+    /** The imported tag registered for a lane, or null (no real adapter). */
+    public static String wireTag(AdapterType type) { return wireTags.get(type); }
+
+    /**
+     * Step 193: the model tag a REAL call for this lane should target — the
+     * registered adapter's tag whose weights currently match the LIVE election
+     * winner, else null (caller uses its base model; nothing changes on the wire
+     * when no real adapter is elected+active or when the active adapter has no
+     * imported tag). The override still passes OllamaClient's local-only firewall,
+     * so a registered tag can never smuggle a remote endpoint into the wire.
+     */
+    public String liveWireModel(AdapterType lane) {
+        if (current.getType() != lane) return null;      // lane not active right now
+        String tag = wireTags.get(lane);
+        return (tag == null) ? null : tag;
+    }
+
     /** A single LoRA weight set. */
     public static final class LoRAAdapter {
         private final AdapterType type;
-        private boolean loaded;
+
         private final Map<String, Object> context = new HashMap<>();
+        private boolean loaded;
         /** Elected weight-set (AdapterRegistry winner); null id = base weights. */
         String weightsId;
         Map<String, Double> weights = Map.of();

@@ -157,8 +157,15 @@ FOWGate + LanguageRegistry PORTED from SIMS1337 into `agent/sims/`.
 - `~[BP] P5: book-content bloat~ ✅ FIXED — buildContext() truncates to
   500 chars (`AgentManager.java:1551`, "Truncate hard — a 2000-char excerpt
   ate ~25% of the small model's token budget").
-- `[UB]` 2: finish SIMS1337 parity — 4-tier ModelPool warm, LoRA switching wired to
-  actual model calls, AdapterRegistry election.
+- `[UB]` 2 → PARTIAL (reconciled 2026-11-29 #453): of the three sub-items,
+  **4-tier ModelPool warm** ✅ DONE (replaced by SIMS-parity ModelRouter tiers —
+  UNFINISHED_BUSINESS.md §2) and **AdapterRegistry election** ✅ DONE (runtime
+  ballot wiring landed 2026-11-04 in 432271e — a winning election applies live
+  via `LoRASwitcher.applyWeights`; UNFINISHED_BUSINESS.md §2, issues #71/#288).
+  Remaining: **LoRA switching wired to actual model calls** — the hook point
+  shipped (#354, `OllamaClient.resolveWireModel`/`chat(..., modelOverride)`),
+  the live call-site wiring is tracked by NEXT_STEPS_151_250.md steps 190-193
+  (also see the steps-190-193 finding).
 
 ---
 

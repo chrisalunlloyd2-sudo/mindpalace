@@ -1644,6 +1644,81 @@ public final class SimsHardening100 {
             }
         }));
 
+        // ── #354 → step 193: an elected+imported adapter reaches the WIRE ──
+        cs.add(new Case("lora.electedAdapterTagRidesTheWire", () -> {
+            // The full step-193 chain against a REAL HTTP surface: a loopback
+            // stub plays Ollama's /chat, AgentManager-style call sites route
+            // through OllamaClient.chat(..., liveAdapterOverride(lane)), and
+            // the captured request body MUST name the registered adapter tag
+            // (not the base model) when the lane is active-and-tagged — and
+            // MUST still name the base when nothing is registered (the honest
+            // no-adapter path stays bit-for-bit).
+            try {
+                com.sun.net.httpserver.HttpServer stub =
+                    com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+                final java.util.List<String> wireBodies = new java.util.ArrayList<>();
+                stub.createContext("/api/chat", ex -> {
+                    byte[] req = ex.getRequestBody().readAllBytes();
+                    synchronized (wireBodies) { wireBodies.add(new String(req, java.nio.charset.StandardCharsets.UTF_8)); }
+                    byte[] body = ("{\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"done\":true}")
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    ex.getResponseHeaders().set("Content-Type", "application/json");
+                    ex.sendResponseHeaders(200, body.length);
+                    try (var out = ex.getResponseBody()) { out.write(body); }
+                });
+                stub.start();
+                try {
+                    String port = Integer.valueOf(stub.getAddress().getPort()).toString();
+                    System.setProperty("mindpalace.ollama.base", "http://127.0.0.1:" + port);
+                    com.mindpalace.agent.OllamaClient oc = new com.mindpalace.agent.OllamaClient();
+                    // AgentManager ctor spins 3 scheduler workers — heavy. The
+                    // gate checks the LIVE-ADAPTER RESOLUTION (liveWireModel +
+                    // the real wire body), which lives on LoRASwitcher + the
+                    // OllamaClient seam; use a bare LoRASwitcher instead.
+                    com.mindpalace.agent.sims.LoRASwitcher ls = new com.mindpalace.agent.sims.LoRASwitcher();
+
+                    // (a) nothing registered: the base model serves — history unchanged
+                    com.mindpalace.agent.sims.LoRASwitcher.registerWireTag(com.mindpalace.agent.sims.AdapterType.CODE, null);
+                    oc.chat("llama3.2:1b", "sys", "u1", ls.liveWireModel(com.mindpalace.agent.sims.AdapterType.CODE));
+                    String bodyA;
+                    synchronized (wireBodies) { bodyA = wireBodies.isEmpty() ? "" : wireBodies.get(wireBodies.size() - 1); }
+                    boolean baseServed = bodyA.contains("\"model\":\"llama3.2:1b\"");
+
+                    // (b) a real imported tag + the CODE lane ACTIVE: the tag rides the wire.
+                    // Switch to CODE first (a bare switcher starts on CHAT).
+                    com.mindpalace.agent.sims.LoRASwitcher.registerWireTag(
+                        com.mindpalace.agent.sims.AdapterType.CODE, "mp-voice-0.5b:v1");
+                    ls.switchAdapter(com.mindpalace.agent.sims.AdapterType.CODE);
+                    boolean activeOnCode = ls.currentType() == com.mindpalace.agent.sims.AdapterType.CODE;
+                    oc.chat("llama3.2:1b", "sys", "u2", ls.liveWireModel(com.mindpalace.agent.sims.AdapterType.CODE));
+                    String bodyB;
+                    synchronized (wireBodies) { bodyB = wireBodies.get(wireBodies.size() - 1); }
+                    boolean tagServed = activeOnCode && bodyB.contains("\"model\":\"mp-voice-0.5b:v1\"");
+
+                    // (c) wrong lane (CODE tag registered but CHAT lane is active):
+                    // the tag must NOT leak onto another lane's call
+                    boolean chatOverrideNull = ls.liveWireModel(com.mindpalace.agent.sims.AdapterType.CHAT) == null;
+                    oc.chat("llama3.2:1b", "sys", "u3", ls.liveWireModel(com.mindpalace.agent.sims.AdapterType.CHAT));
+                    String bodyC;
+                    synchronized (wireBodies) { bodyC = wireBodies.get(wireBodies.size() - 1); }
+                    boolean noLeak = bodyC.contains("\"model\":\"llama3.2:1b\"") && !bodyC.contains("mp-voice");
+
+                    // (d) firewall still holds: a remote tag can never ride the override
+                    boolean firewallHolds = false;
+                    try {
+                        oc.chat("llama3.2:1b", "sys", "u4", "ollama.com/evil:latest");
+                    } catch (RuntimeException expected) { firewallHolds = true; }
+
+                    return baseServed && tagServed && chatOverrideNull && noLeak && firewallHolds;
+                } finally {
+                    com.mindpalace.agent.sims.LoRASwitcher.registerWireTag(
+                        com.mindpalace.agent.sims.AdapterType.CODE, null); // never leak state across cases
+                    stub.stop(0);
+                    System.clearProperty("mindpalace.ollama.base");
+                }
+            } catch (Exception e) { return false; }
+        }));
+
         // ── #449: poster quad letterbox-fits the SOURCE image aspect ratio ──
         cs.add(new Case("poster.fitQuadMatchesSourceAspect", () -> {
             // Pure math gate (no GL). The slot is 1.9 x 0.6 (aspect 3.1667):
