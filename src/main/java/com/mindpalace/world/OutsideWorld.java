@@ -39,9 +39,82 @@ public class OutsideWorld {
         return Season.AUTUMN;
     }
 
+    // ── Live weather hook: an outside feed writes a small local JSON file;
+    // the game never touches the network for weather. Contract:
+    //   {"weather":"SNOW"|"RAIN"|"CLEAR","ts":<epoch s>,"intensity":0..1}
+    // Path: -Dmindpalace.weatherFile, else env MP_WEATHER_FILE, else
+    // ~/.mindpalace/live_weather.json. Older than 3 h (or from the future)
+    // = ignored, so a dead feed falls back to the seasonal clock.
+    public static final long LIVE_MAX_AGE_S = 3L * 3600L;
+    private static final long LIVE_RECHECK_MS = 30_000L;
+    private static volatile long liveCheckedMs = Long.MIN_VALUE;
+    private static volatile Weather liveCached;
+    private static volatile float liveIntensity = 0.6f;
+    private static final java.util.regex.Pattern P_WEATHER =
+        java.util.regex.Pattern.compile("\"weather\"\\s*:\\s*\"(CLEAR|RAIN|SNOW)\"");
+    private static final java.util.regex.Pattern P_TS =
+        java.util.regex.Pattern.compile("\"ts\"\\s*:\\s*(\\d{1,12})");
+    private static final java.util.regex.Pattern P_INT =
+        java.util.regex.Pattern.compile("\"intensity\"\\s*:\\s*([0-9]*\\.?[0-9]+)");
+
+    /** Pure parse of the live-weather contract; null = unusable (bad/stale/future). */
+    public static Weather parseLiveWeather(String json, long nowEpochS) {
+        if (json == null) return null;
+        java.util.regex.Matcher mw = P_WEATHER.matcher(json), mt = P_TS.matcher(json);
+        if (!mw.find() || !mt.find()) return null;
+        long ts = Long.parseLong(mt.group(1));
+        if (nowEpochS - ts > LIVE_MAX_AGE_S || ts - nowEpochS > 300L) return null;
+        return Weather.valueOf(mw.group(1));
+    }
+
+    /** Pure parse of intensity (0..1), default 0.6 when absent/garbage. */
+    public static float parseLiveIntensity(String json) {
+        if (json == null) return 0.6f;
+        java.util.regex.Matcher m = P_INT.matcher(json);
+        if (!m.find()) return 0.6f;
+        try {
+            float v = Float.parseFloat(m.group(1));
+            return v != v ? 0.6f : Math.max(0f, Math.min(1f, v));
+        } catch (NumberFormatException e) { return 0.6f; }
+    }
+
+    public static java.nio.file.Path liveWeatherPath() {
+        String p = System.getProperty("mindpalace.weatherFile");
+        if (p == null || p.isBlank()) p = System.getenv("MP_WEATHER_FILE");
+        if (p == null || p.isBlank())
+            return java.nio.file.Paths.get(System.getProperty("user.home"), ".mindpalace", "live_weather.json");
+        return java.nio.file.Paths.get(p);
+    }
+
+    /** Live weather or null; file re-read at most every 30 s (called per frame). */
+    public static Weather liveWeather() {
+        long now = System.currentTimeMillis();
+        if (liveCheckedMs != Long.MIN_VALUE && now - liveCheckedMs < LIVE_RECHECK_MS) return liveCached;
+        liveCheckedMs = now;
+        Weather w = null;
+        try {
+            java.nio.file.Path f = liveWeatherPath();
+            if (java.nio.file.Files.isRegularFile(f) && java.nio.file.Files.size(f) < 4096) {
+                String s = java.nio.file.Files.readString(f);
+                w = parseLiveWeather(s, now / 1000L);
+                if (w != null) liveIntensity = parseLiveIntensity(s);
+            }
+        } catch (Exception ignored) { w = null; }
+        if (w != liveCached) System.out.println("[Weather] live feed -> " + (w == null ? "none (seasonal clock)" : w));
+        liveCached = w;
+        return w;
+    }
+
+    public static float liveIntensity() { return liveCached == null ? 0.6f : liveIntensity; }
+
+    /** Test seam: forget the cached read so the next weather() re-reads the file. */
+    public static void resetLiveWeatherCache() { liveCheckedMs = Long.MIN_VALUE; liveCached = null; }
+
     public static Weather weather() {
-        // Deterministic pseudo-weather from day-of-year (no network). A live
-        // weather API can replace this later without touching the renderer.
+        Weather live = liveWeather();
+        if (live != null) return live;
+        // Deterministic pseudo-weather from day-of-year (no network) — the
+        // fallback when no fresh live feed file exists.
         int doy = LocalDate.now().getDayOfYear();
         int bucket = doy % 7;
         Season s = season();
@@ -214,6 +287,47 @@ public class OutsideWorld {
         renderModelShops(r, floorY, night);
         renderInventions(r, floorY, time, night);
         EinsteinCampus.render(r, floorY, time, camX, camZ);   // the Einstein Campus district
+        if (w == Weather.SNOW) renderSnowfall(r, floorY, time, camX, camZ);
+    }
+
+    // ── Snowfall (MP-028 phase 2) ───────────────────────────────────────────
+    // Stateless: each flake's position is a pure function of (index, time,
+    // camera), world-anchored on a SNOW_AREA grid so walking through it reads
+    // as real snow, not a box glued to the camera. Count scales with the live
+    // feed's intensity; -Dmindpalace.snowFlakes caps it (0 = off, 2-core box).
+    public static final float SNOW_AREA = 44f, SNOW_HEIGHT = 16f;
+    private static final int SNOW_MAX = Math.max(0, Math.min(2000,
+        Integer.getInteger("mindpalace.snowFlakes", 320)));
+    private final float[] flake = new float[3];
+
+    private static float hash01(int n) {
+        int h = n * 0x9E3779B1;
+        h ^= h >>> 15; h *= 0x85EBCA77; h ^= h >>> 13;
+        return (h >>> 8) / 16777216f;
+    }
+
+    private static float wrap(float v, float m) { float r = v % m; return r < 0 ? r + m : r; }
+
+    /** Pure flake position -> out[x,y,z]. y in (floorY, floorY+SNOW_HEIGHT];
+     *  x/z within SNOW_AREA/2 (+0.5 m sway) of the camera. */
+    public static void snowFlake(int i, float time, float floorY, float camX, float camZ, float[] out) {
+        float a = SNOW_AREA, half = a / 2f;
+        float speed = 0.9f + 0.7f * hash01(i * 3 + 2);           // 0.9..1.6 m/s
+        float x0 = hash01(i * 3) * a, z0 = hash01(i * 3 + 1) * a;
+        out[0] = camX - half + wrap(x0 - (camX - half), a) + 0.5f * (float) Math.sin(time * 0.8f + i * 0.37f);
+        out[2] = camZ - half + wrap(z0 - (camZ - half), a) + 0.3f * (float) Math.cos(time * 0.6f + i * 0.53f);
+        out[1] = floorY + SNOW_HEIGHT - wrap(hash01(i * 7 + 5) * SNOW_HEIGHT + time * speed, SNOW_HEIGHT);
+    }
+
+    private void renderSnowfall(Renderer r, float floorY, float time, float camX, float camZ) {
+        int n = (int) (SNOW_MAX * (0.35f + 0.65f * liveIntensity()));
+        float s = 0.07f;
+        Vector3f pos = new Vector3f(), size = new Vector3f(s, s, s);
+        for (int i = 0; i < n; i++) {
+            snowFlake(i, time, floorY, camX, camZ, flake);
+            pos.set(flake[0], flake[1], flake[2]);
+            r.drawCubeColor(pos, size, 0.96f, 0.97f, 1.0f);
+        }
     }
 
     private boolean isNight() {

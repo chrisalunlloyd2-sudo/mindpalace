@@ -1748,6 +1748,67 @@ public final class SimsHardening100 {
             } catch (Exception e) { return false; }
         }));
 
+        // ── MP-028 phase 2: live weather file drives SNOW + flakes stay in their volume ──
+        cs.add(new Case("weather.liveFileDrivesSnowfall", () -> {
+            // (a) pure parse: fresh SNOW accepted; stale / future / garbage / unknown rejected
+            // (b) real file via -Dmindpalace.weatherFile: weather() returns SNOW, then a
+            //     stale file falls back (never pins the world in snow)
+            // (c) snowFlake: every flake inside (floorY, floorY+H] and within AREA/2+sway
+            //     of the camera; flakes fall (y drops over 0.1 s unless they wrapped)
+            String prev = System.getProperty("mindpalace.weatherFile");
+            java.nio.file.Path tmp = null;
+            try {
+                long now = System.currentTimeMillis() / 1000L;
+                var W = com.mindpalace.world.OutsideWorld.class;
+                boolean fresh = com.mindpalace.world.OutsideWorld.parseLiveWeather(
+                    "{\"weather\": \"SNOW\", \"ts\": " + now + ", \"intensity\": 0.65}", now)
+                    == com.mindpalace.world.OutsideWorld.Weather.SNOW;
+                boolean stale = com.mindpalace.world.OutsideWorld.parseLiveWeather(
+                    "{\"weather\":\"SNOW\",\"ts\":" + (now - 4 * 3600) + "}", now) == null;
+                boolean future = com.mindpalace.world.OutsideWorld.parseLiveWeather(
+                    "{\"weather\":\"SNOW\",\"ts\":" + (now + 3600) + "}", now) == null;
+                boolean garbage = com.mindpalace.world.OutsideWorld.parseLiveWeather("not json", now) == null
+                    && com.mindpalace.world.OutsideWorld.parseLiveWeather(
+                        "{\"weather\":\"HAIL\",\"ts\":" + now + "}", now) == null
+                    && com.mindpalace.world.OutsideWorld.parseLiveWeather(null, now) == null;
+                boolean inten = Math.abs(com.mindpalace.world.OutsideWorld.parseLiveIntensity("{\"intensity\": 0.65}") - 0.65f) < 1e-4f
+                    && com.mindpalace.world.OutsideWorld.parseLiveIntensity("{\"intensity\": 7}") == 1f
+                    && com.mindpalace.world.OutsideWorld.parseLiveIntensity("{}") == 0.6f;
+
+                tmp = java.nio.file.Files.createTempFile("mp_weather", ".json");
+                System.setProperty("mindpalace.weatherFile", tmp.toString());
+                java.nio.file.Files.writeString(tmp, "{\"weather\": \"SNOW\", \"ts\": " + now + "}");
+                com.mindpalace.world.OutsideWorld.resetLiveWeatherCache();
+                boolean fileSnow = com.mindpalace.world.OutsideWorld.weather()
+                    == com.mindpalace.world.OutsideWorld.Weather.SNOW;
+                java.nio.file.Files.writeString(tmp, "{\"weather\": \"SNOW\", \"ts\": " + (now - 5 * 3600) + "}");
+                com.mindpalace.world.OutsideWorld.resetLiveWeatherCache();
+                boolean staleFallsBack = com.mindpalace.world.OutsideWorld.liveWeather() == null;
+
+                float A = com.mindpalace.world.OutsideWorld.SNOW_AREA, H = com.mindpalace.world.OutsideWorld.SNOW_HEIGHT;
+                float[] o = new float[3], o2 = new float[3];
+                boolean bounded = true; int fell = 0, total = 0;
+                float[][] cams = {{0f, -80f}, {123.4f, -211.7f}, {-149f, -31f}};
+                for (float[] c : cams) for (int i = 0; i < 400; i++) {
+                    float t = 37.25f + i * 0.013f;
+                    com.mindpalace.world.OutsideWorld.snowFlake(i, t, 2f, c[0], c[1], o);
+                    if (!(o[1] > 2f - 1e-3f && o[1] <= 2f + H + 1e-3f)) bounded = false;
+                    if (Math.abs(o[0] - c[0]) > A / 2f + 0.51f || Math.abs(o[2] - c[1]) > A / 2f + 0.31f) bounded = false;
+                    com.mindpalace.world.OutsideWorld.snowFlake(i, t + 0.1f, 2f, c[0], c[1], o2);
+                    total++;
+                    if (o2[1] < o[1]) fell++;
+                }
+                boolean falls = fell >= total * 0.97f; // wraps at the floor are rare
+                return fresh && stale && future && garbage && inten && fileSnow && staleFallsBack && bounded && falls && W != null;
+            } catch (Exception e) { return false; }
+            finally {
+                if (prev == null) System.clearProperty("mindpalace.weatherFile");
+                else System.setProperty("mindpalace.weatherFile", prev);
+                com.mindpalace.world.OutsideWorld.resetLiveWeatherCache();
+                try { if (tmp != null) java.nio.file.Files.deleteIfExists(tmp); } catch (Exception ignored) {}
+            }
+        }));
+
         return cs;
     }
 }
