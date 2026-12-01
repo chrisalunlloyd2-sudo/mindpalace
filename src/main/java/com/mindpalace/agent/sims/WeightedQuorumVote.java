@@ -191,7 +191,7 @@ public class WeightedQuorumVote {
 
     public Vote castVote(String proposalId, String modelName, Vote intent, String outcome, long latencyMs) {
         Proposal p = proposals.get(proposalId);
-        if (p == null) throw new IllegalArgumentException("unknown proposal: " + proposalId);
+        if (p == null) return null; // vanished mid-race (finishCycle sweep) — never crash the game thread
         Vote actual = isVisible(p.hex, modelName) ? intent : Vote.BLIND;
         String effectiveOutcome = actual == Vote.BLIND && !VoteQualityLedger.BLIND.equals(outcome)
             ? VoteQualityLedger.BLIND : outcome;
@@ -224,7 +224,9 @@ public class WeightedQuorumVote {
      * readout can separate simulated votes from real model votes.
      */
     public void autoVoteAll() {
-        for (Proposal p : proposals.values())
+        // Snapshot: finishCycle() clears proposals from another thread; a live
+        // value() view can CME or hand us a proposal that's gone by cast time.
+        for (Proposal p : new ArrayList<>(proposals.values()))
             for (ModelPosition mp : models.values())
                 if (isVisible(p.hex, mp.name)) {
                     boolean approve = Math.floorMod(
