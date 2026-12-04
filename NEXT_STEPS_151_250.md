@@ -128,7 +128,7 @@
 > (luminance >= 0.9); a bloom region preset per district; teleporter entry; LOD near/far; clear of the other districts.
 - [~] **251** (C) Einstein Campus (PR #366): collider ring, spacetime lattice, Tesla coil, interferometer, relativity clocks, cryostat; campus bloom region 1.4; teleporter entry. Not yet seen on screen
 - [ ] **252** (C) Screenshot the campus: add an E2E waypoint (does not renumber the tour) and read the PNG; tune colours/proportions from the picture
-- [ ] **253** (C) Bloom showcase: ESC > Video preset "Showcase" (intensity 1.4, threshold 0.5) and a visible HUD line of the current bloom value, so the effect is never invisible again
+- [x] **253** (C) Bloom showcase: ESC > Video preset "Showcase" (intensity 1.4, threshold 0.5) and a visible HUD line of the current bloom value, so the effect is never invisible again
 - [ ] **254** (A) Decide whether the daily energy budget (bloom clamps to 0.55 after 20 min full-fat) should exempt the campus; today it does not
 - [ ] **255** (C) Walk-in lab hall for the campus: real colliders, a door, interior exhibits you can stand inside
 - [ ] **256** (C) Dev-lab world: a CI pipeline you can walk along (stages as gates, test lab devices as live status, red/green flows)

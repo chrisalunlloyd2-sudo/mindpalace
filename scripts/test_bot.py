@@ -34,7 +34,13 @@ EXPECTED_LABELS = ["01_spawn_view", "02_rotor_rings", "03_turing_tape",
                    "07_todo_crystals", "08_hall_lookback", "09_agents",
                    "10_portal_pad", "11_floor2_picker", "12_nash_fountain",
                    "13_door_prompt", "14_plugboard", "15_forest_path",
-                   "16_room_interior", "17_hall_windows"]
+                   "16_room_interior", "17_hall_windows", "18_poster_wall",
+                   "19_gist_wall", "20_sky", "21_water", "22_mansion_spawn",
+                   "23_options_main", "24_options_video", "25_options_controls",
+                   "26_options_audio", "27_options_music", "28_options_agents",
+                   "29_options_evolution", "30_options_theme",
+                   "31_door_mid_dissolve", "32_door_portal_open", "33_door_swirl",
+                   "34_gist_wall_p2", "35_bloom_showcase", "36_einstein_campus"]
 # shots are written as NN_label_MM.png (waypoint + frame index)
 
 

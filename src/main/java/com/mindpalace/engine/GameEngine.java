@@ -1682,6 +1682,11 @@ public class GameEngine {
             fpsShow = !fpsShow;
         }
 
+        // F9 — bloom SHOWCASE preset (M-253): one-hit intensity floor 1.4 /
+        // threshold 0.5 + persistent HUD readout, so the bloom effect is never
+        // invisible again. Same toggle as the ESC>Video row.
+        if (input.wasKeyPressed(GLFW.GLFW_KEY_F9)) toggleBloomShowcase();
+
         // M — toggle minimap overlay (feat ask: minimap UX improvement)
         if (input.wasKeyPressed(GLFW.GLFW_KEY_M)) {
             minimapShow = !minimapShow;
@@ -2122,7 +2127,7 @@ public class GameEngine {
     private int menuOptionCount() {
         switch (menuPage) {
             case 0: return 9;  // Resume, Video, Controls, Audio, Music, Agents, Theme, Evolution, Quit
-            case 1: return 5;  // FOV, Sensitivity, Fullscreen, Bloom intensity, Bloom threshold
+            case 1: return 6;  // FOV, Sensitivity, Fullscreen, Bloom intensity, Bloom threshold, Showcase
             case 2: return 1;  // Invert Y (rest is informational)
             case 3: return 2;  // Master volume, Sound on/off
             case 4: return 7;  // Music on/off, volume, tempo, beat, scale, mood, sequencer
@@ -2145,6 +2150,7 @@ public class GameEngine {
                     if (bloomCurrent > 0.05f) bloomUserScale = clamp(eff / bloomCurrent, 0.1f, 4f);   // survives the per-frame region rewrite
                 }
                 if (sel == 4 && bloom != null) bloom.setThreshold(clamp(bloom.getThreshold() + dir * 0.05f, 0f, 1f));
+                if (sel == 5) toggleBloomShowcase(); // M-253: F9 = same toggle
                 break;
             case 2: // controls
                 if (sel == 0) player.getCamera().setInvertY(!player.getCamera().isInvertY());
@@ -2232,6 +2238,22 @@ public class GameEngine {
     }
 
     private static float clamp(float v, float lo, float hi) { return Math.max(lo, Math.min(hi, v)); }
+
+    /**
+     * M-253 (step 253): bloom SHOWCASE toggler — F9 and the ESC>Video row
+     * share this one method (never-two-sources rule). ON = intensity floor
+     * SHOWCASE_INTENSITY applied in updateRegionBloom + threshold
+     * SHOWCASE_THRESHOLD on the effect + a persistent gold HUD readout;
+     * OFF = threshold returns to the 0.6 default and the region presets
+     * speak for themselves. The FLOOR semantics (floor, not a hard set)
+     * live in updateRegionBloom; this only flips the flag + threshold.
+     */
+    private void toggleBloomShowcase() {
+        bloomShowcase = !bloomShowcase;
+        if (bloom != null) bloom.setThreshold(bloomShowcase ? SHOWCASE_THRESHOLD : 0.6f);
+        System.out.println("[Bloom] showcase " + (bloomShowcase ? "ON — intensity floor "
+            + SHOWCASE_INTENSITY + ", threshold " + SHOWCASE_THRESHOLD : "OFF"));
+    }
 
     /**
      * #136 (H46, step 105): append one plain-text line to the game-side
@@ -2374,6 +2396,14 @@ public class GameEngine {
     private float bloomUserScale = 1f;
     private String bloomRegion = "hall";
     private float bloomRegionFade = 0f; // >0 while the region name shows (step 68)
+    // M-253: bloom SHOWCASE — ESC>Video row + F9 one-hit preset (intensity 1.4,
+    // threshold 0.5) so the effect is never invisible again. Engages a FLOOR on
+    // the region system's intensity (applied downwind in updateRegionBloom —
+    // presets/energy degrade still run, the floor only ever raises), so any
+    // district can be viewed in its brightest dress on demand.
+    private boolean bloomShowcase = false;
+    static final float SHOWCASE_INTENSITY = 1.4f;
+    static final float SHOWCASE_THRESHOLD = 0.5f;
     // H21: quorum flare — +1.0 gold .. -1.0 ice, decays to 0 over ~1.5s
     // volatile: written from the agent drain thread (verdict callback),
     // read every frame on the render thread (#106).
@@ -2424,6 +2454,11 @@ public class GameEngine {
         }
         blocks.updateAll((float) dt, player.getPosition().x, player.getPosition().z, target);
         bloomCurrent = blocks.applyLuma(bloomCurrent);
+        // M-253: showcase FLOOR applied LAST — above the region presets, the
+        // energy degrade AND the block flicker — so the showcased minimum is
+        // unconditional; only bloomUserScale (the player's own multiplier)
+        // rides on top (intensity stays ≤ 2.0 through the final clamp).
+        if (bloomShowcase) bloomCurrent = Math.max(bloomCurrent, SHOWCASE_INTENSITY);
         bloom.setIntensity(clamp(bloomCurrent * bloomUserScale, 0f, 2f));
         // H22 (step 72): weather-music coupling — rain slows the score
         // (soaked-world feel), snow/clear restore. Cheap: only writes tempo
@@ -3201,7 +3236,7 @@ public class GameEngine {
         Vector3f hudCenter = hudAnchor(HudLayout.HOTKEYS)
             .add(new Vector3f(camRight).mul(-HudLayout.HOTKEYS.w / 2f));
 
-        String hotkeys = "WASD:Move  Mouse:Look  Enter:Door  Click:Book  Tab:Map  F4:2D  F8:FPS  ESC:Menu  F11:Fullscreen";
+        String hotkeys = "WASD:Move  Mouse:Look  Enter:Door  Click:Book  Tab:Map  F4:2D  F8:FPS  F9:Bloom  ESC:Menu  F11:Fullscreen";
         fontRenderer.renderBillboardLeft(hotkeys, hudCenter, 0.06f,
             new Vector3f(0.7f, 0.7f, 0.7f), proj, view, camPos);
 
@@ -3214,9 +3249,16 @@ public class GameEngine {
             new Vector3f(0.0f, 0.9f, 1.0f), proj, view, camPos);
 
         // H22 (step 68): region-name HUD line with fade — shows the region
-        // for ~2s after a region change, alpha easing out.
-        if (bloomRegionFade > 0f) {
-            bloomRegionFade -= 0.008f; // ~2s at 60fps
+        // for ~2s after a region change, alpha easing out. While SHOWCASE is
+        // engaged (M-253) the showcase readout owns this anchor instead (one
+        // line per anchor — the HUD de-overlap rule) and still shows the
+        // live bloom value.
+        if (bloomRegionFade > 0f) bloomRegionFade -= 0.008f; // ~2s at 60fps
+        if (bloomShowcase) {
+            Vector3f showPos = hudAnchor(HudLayout.REGION);
+            fontRenderer.renderBillboard("BLOOM SHOWCASE " + String.format("%.2f / %.2f", bloom != null ? bloom.getIntensity() : 0f, SHOWCASE_THRESHOLD) + "  (F9 off)",
+                showPos, 0.05f, new Vector3f(1.0f, 0.8f, 0.3f), proj, view, camPos);
+        } else if (bloomRegionFade > 0f) {
             float a = Math.min(1f, Math.max(0f, bloomRegionFade));
             Vector3f regionPos = hudAnchor(HudLayout.REGION);
             fontRenderer.renderBillboard(bloomRegion.toUpperCase() + (bloom != null ? String.format("  BLOOM %.2f", bloom.getIntensity()) : ""), regionPos, 0.05f,
@@ -3991,6 +4033,7 @@ public class GameEngine {
                     "Fullscreen: " + (fullscreen ? "ON" : "OFF"),
                     "Bloom: " + (bloom != null ? String.format("%.1f (x%.1f of the %s preset)", bloom.getIntensity(), bloomUserScale, bloomRegion) : "n/a"),
                     "Bloom Threshold: " + (bloom != null ? String.format("%.2f", bloom.getThreshold()) : "n/a"),
+                    "Bloom Showcase: " + (bloomShowcase ? "ON (1.4 / 0.5)" : "OFF") + "  (F9)",
                     "(Enter to go back)"
                 };
             case 2:
@@ -4308,7 +4351,7 @@ public class GameEngine {
             "E: Plugboard swap (when near it)    [ / ]: Commit time slider",
             "PgUp / PgDn: Gist wall page",
             "F1: Help    F3: Noclip    F4: 2D Text    F7: Dressing Room",
-            "F8: Debug    F11: Fullscreen    F12: Screenshot   PgUp/PgDn: Gist wall",
+            "F8: Debug    F9: Bloom Showcase    F11: Fullscreen    F12: Screenshot",
             "",
             "=== AGENTS ===",
             com.mindpalace.agent.ModelConfig.TOOL_MODEL + " (tool) + " + com.mindpalace.agent.ModelConfig.CRITIC_MODEL + " (critic)",
@@ -5124,11 +5167,15 @@ public class GameEngine {
         float fileBefore = AudioSettings.load("masterVolume", 0.5f); // #32 capture file
         menuPage = 3; menuSel = 0;
         adjustMenuValue(0, 1); // volume +0.1 (also persists — #32)
-        if (Math.abs(audio.getMasterVolume() - (volBefore + 0.1f)) > 0.001f) menuOk = false;
+        // The volume knob clamps at 1.0 (adjustMenuValue) — same knob-contract
+        // class as the bloom assert below: expect min(1.0, before+0.1), not a
+        // raw +0.1 that reads a flake when the knob was already near full.
+        float volExpected = Math.min(1f, volBefore + 0.1f);
+        if (Math.abs(audio.getMasterVolume() - volExpected) > 0.001f) menuOk = false;
         audio.setMasterVolume(volBefore);
         // #32: knob changes persist — file must now match the adjusted knob
         // (set semantics, not accumulate), and nothing overwrites at boot.
-        if (Math.abs(AudioSettings.load("masterVolume", 0.5f) - (volBefore + 0.1f)) > 0.001f) menuOk = false;
+        if (Math.abs(AudioSettings.load("masterVolume", 0.5f) - volExpected) > 0.001f) menuOk = false;
         AudioSettings.save("masterVolume", fileBefore); // restore file
         // Invert Y toggle (controls page)
         boolean invBefore = player.getCamera().isInvertY();
@@ -5141,7 +5188,13 @@ public class GameEngine {
             float bi = bloom.getIntensity();
             menuPage = 1; menuSel = 3;
             adjustMenuValue(3, 1);
-            if (Math.abs(bloom.getIntensity() - (bi + 0.1f)) > 0.001f) menuOk = false;
+            // The knob clamps at 2.0 (adjustMenuValue) — and bi can ALREADY sit
+            // at the clamp when a quorum flare (+0.6, H21) or a region preset
+            // pushed bloomCurrent high during the live agent phase. Measure the
+            // knob's own contract: min(2, bi+0.1), not a raw +0.1 that reads a
+            // flake whenever a verdict landed mid-check.
+            float expected = Math.min(2f, bi + 0.1f);
+            if (Math.abs(bloom.getIntensity() - expected) > 0.001f) menuOk = false;
             bloom.setIntensity(bi);
             bloomUserScale = 1f;
         }
@@ -5170,6 +5223,37 @@ public class GameEngine {
         }
         System.out.println((bloomOk ? "PASS" : "FAIL") + " bloom post-processing (bright/blur/composite)");
         if (bloomOk) pass++; else fail++;
+
+        // 11b. M-253 (step 253): bloom SHOWCASE — toggle ON → intensity floor
+        //      SHOWCASE_INTENSITY engages through the region system's own update
+        //      path, threshold = SHOWCASE_THRESHOLD; the floor is DEGRADE-PROOF
+        //      (a spent daily energy budget still meets it); release restores
+        //      the previous threshold and the presets speak for themselves.
+        boolean showcaseOk = true;
+        if (bloom != null) {
+            float tBefore = bloom.getThreshold();
+            toggleBloomShowcase();               // ON (same toggler F9 + menu share)
+            if (!bloomShowcase) showcaseOk = false;
+            if (Math.abs(bloom.getThreshold() - SHOWCASE_THRESHOLD) > 0.001f) showcaseOk = false;
+            updateRegionBloom(0.016);            // floor engages downwind of presets/flare
+            if (bloom.getIntensity() + 0.01f < SHOWCASE_INTENSITY) showcaseOk = false;
+            // degrade-proof: burn the whole day's allowance, drive the budget's
+            // own update path again — the floor must still hold (H41 clamp only
+            // lowers the preset target; the floor lifts it back).
+            energyBudget.spend(com.mindpalace.economy.EnergyBudget.ALLOWANCE_PER_DAY, "selftest-showcase");
+            updateRegionBloom(0.016);
+            if (bloom.getIntensity() + 0.01f < SHOWCASE_INTENSITY) showcaseOk = false;
+            // restore: refund the day (rollover to tomorrow's fresh allowance),
+            // release the showcase, presets run unmodified again
+            energyBudget.maybeRollover(System.currentTimeMillis() + com.mindpalace.economy.EnergyBudget.DAY_MS);
+            toggleBloomShowcase();
+            if (bloomShowcase) showcaseOk = false;
+            if (Math.abs(bloom.getThreshold() - tBefore) > 0.001f) showcaseOk = false;
+        } else showcaseOk = false;
+        render(0); // showcase exercised (on/off) through the full composite path
+        System.out.println((showcaseOk ? "PASS" : "FAIL")
+            + " bloom showcase (M-253: F9/menu preset floor 1.4 + threshold 0.5, degrade-proof, restores)");
+        if (showcaseOk) pass++; else fail++;
 
         // 12. Map overlay toggle (Tab) — field flips, render path exists
         boolean mapOk = true;
@@ -5248,6 +5332,7 @@ public class GameEngine {
             {"F3 noclip", GLFW.GLFW_KEY_F3, (java.util.function.Supplier<Boolean>) () -> player.isNoclip()},
             {"F4 2D text mode", GLFW.GLFW_KEY_F4, (java.util.function.Supplier<Boolean>) () -> twoDTextMode},
             {"F8 FPS overlay", GLFW.GLFW_KEY_F8, (java.util.function.Supplier<Boolean>) () -> fpsShow},
+            {"F9 bloom showcase", GLFW.GLFW_KEY_F9, (java.util.function.Supplier<Boolean>) () -> bloomShowcase},
             {"M minimap", GLFW.GLFW_KEY_M, (java.util.function.Supplier<Boolean>) () -> minimapShow},
             {"Tab map overlay", GLFW.GLFW_KEY_TAB, (java.util.function.Supplier<Boolean>) () -> showMap},
             {"F7 dressing room", GLFW.GLFW_KEY_F7, (java.util.function.Supplier<Boolean>) () -> dressingRoom != null && dressingRoom.isOpen()},
@@ -9105,13 +9190,37 @@ public class GameEngine {
                     e2eWaypoint++; e2ePhaseTimer = 0;
                 }
             }
-            case 34 -> { // #447: Einstein Campus — the bloom-bright research district
+            case 34 -> { // M-253 (step 253): bloom SHOWCASE engaged in the hall —
+                         // visual evidence the preset is never invisible again:
+                         // gold "BLOOM SHOWCASE x.xx / 0.50" HUD line + bloomed
+                         // interior. Toggle stays ON through this case so the
+                         // DEFERRED capture (render-tail flush) shows the engaged
+                         // state; case 35 releases it before its campus pose.
+                if (shoot) {
+                    if (state != GameState.PLAYING) state = GameState.PLAYING;
+                    if (!bloomShowcase) toggleBloomShowcase();
+                    p.set(0f, hallY + 1.7f, hallZ0 + 4f);
+                    cam.setYaw(180); cam.setPitch(14f);
+                    System.out.println("[E2E-NOTE] bloom showcase ON intensity="
+                        + (bloom != null ? String.format("%.2f", bloom.getIntensity()) : "?")
+                        + " threshold=" + (bloom != null ? String.format("%.2f", bloom.getThreshold()) : "?")
+                        + " floor=" + SHOWCASE_INTENSITY);
+                    captureLabeled("35_bloom_showcase");
+                    e2eWaypoint++; e2ePhaseTimer = 0;
+                }
+            }
+            case 35 -> { // #447: Einstein Campus — the bloom-bright research district
                          // (#366) has never had a tour shot; this is the visual
                          // verification. Stand outside its south rim looking at
                          // the hall across the exhibits, so the ring + beacons +
                          // spacetime lattice all read against the bloom preset.
                 if (shoot) {
                     if (state != GameState.PLAYING) state = GameState.PLAYING;
+                    // M-253: release case 34's showcase BEFORE this pose — the
+                    // prior case's deferred capture has flushed by now (one
+                    // waypoint = several physics ticks), and campus wants its
+                    // own 1.4 preset speaking, not the user floor.
+                    if (bloomShowcase) toggleBloomShowcase();
                     // Campus centre (EinsteinCampus.CX/CZ = 108, -78), radius 30.
                     // Stand ~14m south of the rim (z = CZ + 44) so the NEAR_DIST
                     // detail (48m) draws at full fidelity, aim at the centre.
@@ -9127,7 +9236,7 @@ public class GameEngine {
                         + com.mindpalace.world.EinsteinCampus.BLOOM_CAMPUS
                         + " exhibits=" + com.mindpalace.world.EinsteinCampus.EXHIBITS.length
                         + " pos=" + p.x + "," + p.z);
-                    captureLabeled("35_einstein_campus");
+                    captureLabeled("36_einstein_campus");
                     e2eWaypoint++; e2ePhaseTimer = 0;
                 }
             }
@@ -9141,7 +9250,7 @@ public class GameEngine {
                 // (observed: no [E2E-SHOT] 30 line). Wait one tick for the
                 // flushed write before exiting.
                 if (pendingShotLabel != null) return;
-                System.out.println("[E2E] tour complete — 35 waypoints captured. Exiting.");
+                System.out.println("[E2E] tour complete — 36 waypoints captured. Exiting.");
                 int exitCode = 0;
                 // MP-004 frame-time regression gate. Enable with -Dmindpalace.e2e.maxFrameMs=<ms> (the quiet-machine baseline is
                 // 23-54 ms per waypoint; 120 leaves headroom). Waypoint 1 is excluded (it holds startup). On a software

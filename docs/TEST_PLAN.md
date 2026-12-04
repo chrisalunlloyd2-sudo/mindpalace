@@ -21,6 +21,7 @@
 | 10 | Collision | try walking through the mansion wall | you slide along walls; houses enterable only via the front doorway strip | you pass through any wall (pre-H13b class) |
 | 11 | Teleporters | pad → Enter → list → Enter | `[TELEPORT] Destination picker open` → `[TELEPORT] -> Pad N`; arrive on the chosen floor | stuck on pad; wrong floor; picker invisible |
 | 12 | Sequencer | B toggle, toggle steps, change tempo | grid toggles; steps trigger audible hits; tempo change audible immediately | no sound; UI stuck |
+| 13 | Bloom showcase | F9 in the hall, then F9 again | `[Bloom] showcase ON — intensity floor 1.4, threshold 0.5` console line + gold `BLOOM SHOWCASE 1.40 / 0.50 (F9 off)` HUD line; scene visibly glows; second press prints `OFF` + readout clears | no console line; HUD line missing; visuals unchanged; readout stuck after off |
 
 ## Known-good baseline (don't file these)
 

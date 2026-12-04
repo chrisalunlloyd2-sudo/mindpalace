@@ -82,7 +82,7 @@ editor with a keystroke. The databases grow massive — that's the point.
 - Readable neon signs above every door (cyan=public, pink=private)
 - **Glowing neon door frames** — pulsing trim + halo around each doorway
 - **Teleporter pads** (pulsing cyan portals) between floors — replaced stairs
-- **Bloom post-processing** — bright-pass + blur + composite, live-tunable
+- **Bloom post-processing** — bright-pass + blur + composite, live-tunable; per-district presets and a one-hit **bloom showcase** preset (F9 / ESC→Video: intensity 1.4, threshold 0.5 + gold HUD readout) so the effect is never invisible again
   intensity (0.0–2.0) and threshold from the Video menu
 - **Room personality** — each room tints its walls/floor/ceiling by dominant
   language (Java green, Python blue, Rust rust-orange, Ruby pink, Go cyan,
@@ -332,6 +332,7 @@ install; the JRE is bundled.
 | F3 | Toggle noclip (free-fly: Space/Shift up/down, no collision) |
 | F4 | Toggle 2D readable text mode (VR 3D text <-> screen-pinned text) |
 | F8 | Toggle FPS/debug overlay (includes frustum-culled count) |
+| F9 | Toggle bloom showcase preset (intensity 1.4, threshold 0.5 + live bloom HUD readout) |
 | F11 | Fullscreen toggle |
 | F12 | Screenshot (saves to `screenshots/`) |
 | `/` | Search / jump to any repo |
