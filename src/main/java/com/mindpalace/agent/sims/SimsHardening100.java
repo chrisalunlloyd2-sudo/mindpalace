@@ -233,6 +233,113 @@ public final class SimsHardening100 {
             return Math.abs(cx) + R < com.mindpalace.world.OutsideWorld.HALF_W
                 && cz - R > com.mindpalace.world.OutsideWorld.MIN_Z && cz + R < com.mindpalace.world.OutsideWorld.MAX_Z;
         }));
+        cs.add(new Case("campus.hallWallsBlockExceptTheDoor", () -> {
+            // M-255: the walk-in lab hall — every wall footprint blocks the player radius
+            // (0.35, the Player.RADIUS analog) and the doorway gap is the ONLY way in.
+            // Proves BOTH sides from one source: the geometry list (hallWalls()) and the
+            // OutsideWorld registration (registerCampusHallColliders → insideSolid).
+            var wallList = com.mindpalace.world.EinsteinCampus.hallWalls();
+            if (wallList.length != 5) return false;
+            float r = 0.35f;
+            // hall centre in world coords (HALL_X/HALL_Z are campus-relative)
+            float hx = com.mindpalace.world.EinsteinCampus.HALL_X + com.mindpalace.world.EinsteinCampus.CX;
+            float hz = com.mindpalace.world.EinsteinCampus.HALL_Z + com.mindpalace.world.EinsteinCampus.CZ;
+            for (var w : wallList) {
+                if (w.contains(hx, hz, 0f)) return false;          // centre itself is interior (walls are the rim)
+            }
+            // sample the rims: the midline of every wall face must block a 0.35-radius player
+            float W = com.mindpalace.world.EinsteinCampus.HALL_W, D = com.mindpalace.world.EinsteinCampus.HALL_D;
+            float[][] probes = {
+                {hx, hz - D / 2f}, {hx, hz + D / 2f},              // south / north wall midline
+                {hx - W / 2f, hz},                                 // west wall midline
+                {hx + W / 2f, hz - D / 4f}, {hx + W / 2f, hz + D / 4f} // east wall pier midlines (door flanks)
+            };
+            for (float[] q : probes) {
+                boolean any = false;
+                for (var w : wallList) any |= w.contains(q[0], q[1], r);
+                if (!any) return false;
+            }
+            // the doorway must NOT block: a 1m-wide channel through the +X face
+            float dx = hx + W / 2f;
+            for (float z = hz - 0.5f; z <= hz + 0.5f; z += 0.25f) {
+                boolean any = false;
+                for (var w : wallList) any |= w.contains(dx, z, r);
+                if (any) return false;
+            }
+            // and OutsideWorld agrees: registration is idempotent, exactly five boxes,
+            // insideSolid() blocks a wall point and leaves the door channel free
+            com.mindpalace.world.OutsideWorld ow = new com.mindpalace.world.OutsideWorld();
+            int before = ow.getColliders().size();
+            ow.registerCampusHallColliders();
+            ow.registerCampusHallColliders();
+            if (ow.getColliders().size() != before + 5) return false; // idempotent
+            if (!ow.insideSolid(hx, hz - D / 2f + 0.15f, r)) return false;    // south wall solid from inside
+            if (ow.insideSolid(hx + W / 2f - 0.5f, hz, r)) return false;      // door channel free (0.5m inside the face)
+            return true;
+        }));
+        cs.add(new Case("campus.hallInteriorStandableAndClearOfExhibits", () -> {
+            // M-255: interior sample grid is collision-free, the footprint overlaps NO
+            // existing exhibit (ring annulus via min/max corner distance, detectors, tesla
+            // tower, beacons, cryostat), and the whole hall stays inside R + 2 and NEAR_DIST.
+            float CX = com.mindpalace.world.EinsteinCampus.CX, CZ = com.mindpalace.world.EinsteinCampus.CZ;
+            float hx = com.mindpalace.world.EinsteinCampus.HALL_X + CX, hz = com.mindpalace.world.EinsteinCampus.HALL_Z + CZ;
+            float W = com.mindpalace.world.EinsteinCampus.HALL_W, D = com.mindpalace.world.EinsteinCampus.HALL_D;
+            var wallList = com.mindpalace.world.EinsteinCampus.hallWalls();
+            for (float zx = -1.6f; zx <= 1.6f; zx += 0.8f) {
+                for (float zz = -1.6f; zz <= 1.6f; zz += 0.8f) {
+                    for (var w : wallList) {
+                        if (w.contains(hx + zx, hz + zz, 0.35f)) return false;
+                    }
+                }
+            }
+            // corner distances from the campus centre bracket the footprint's radial range
+            float x0 = hx - W / 2f, x1 = hx + W / 2f, z0 = hz - D / 2f, z1 = hz + D / 2f;
+            float minCr = Float.MAX_VALUE, maxCr = 0f;
+            for (float[] c : new float[][]{{x0, z0}, {x1, z0}, {x0, z1}, {x1, z1}}) {
+                float cr = (float) Math.hypot(c[0] - CX, c[1] - CZ);
+                minCr = Math.min(minCr, cr);
+                maxCr = Math.max(maxCr, cr);
+            }
+            float RING = com.mindpalace.world.EinsteinCampus.RING_R;
+            if (minCr < RING + 0.8f && maxCr > RING - 0.8f) return false; // footprint crosses the ring annulus
+            // exhibit footprint boxes as (cx, cz, w, d): tesla tower, west+east detectors (inflated), cryostat base
+            float[][] solids = {{CX - 22f, CZ, 2.4f, 2.4f}, {CX, CZ - 22f, 4.4f, 4.4f},
+                                {CX - RING, CZ, 5.0f, 5.0f}, {CX + RING, CZ, 5.0f, 5.0f}};
+            for (float[] s : solids) {
+                if (x0 < s[0] + s[2] / 2f && x1 > s[0] - s[2] / 2f && z0 < s[1] + s[3] / 2f && z1 > s[1] - s[3] / 2f) return false;
+            }
+            // beacons: four diagonal pylons at radius 28, over-approximated as 1.2m boxes
+            for (int i = 0; i < 4; i++) {
+                float a = i * (float) Math.PI / 2f + (float) Math.PI / 4f;
+                float bx = CX + (float) Math.cos(a) * 28f, bz = CZ + (float) Math.sin(a) * 28f;
+                if (x0 < bx + 0.6f && x1 > bx - 0.6f && z0 < bz + 0.6f && z1 > bz - 0.6f) return false;
+            }
+            float hDist = (float) Math.hypot(hx - CX, hz - CZ);
+            return maxCr < com.mindpalace.world.EinsteinCampus.RADIUS + 2f
+                && hDist < com.mindpalace.world.EinsteinCampus.NEAR_DIST;
+        }));
+        cs.add(new Case("campus.hallGeometryRendersBothLodsAndClearsBrightPass", () -> {
+            // M-255: the hall draws at near AND far LOD (walls/roof always, interior near-only),
+            // its pieces stay finite + above ground + inside the radius, and its emissive
+            // lintel/bob/plaques clear the bloom bright-pass so the hall reads under BLOOM_CAMPUS.
+            var near = com.mindpalace.world.EinsteinCampus.build(0f, 7.3f, true);
+            var far = com.mindpalace.world.EinsteinCampus.build(0f, 7.3f, false);
+            long nearHall = near.stream().filter(x -> "lab hall".equals(x.exhibit())).count();
+            long farHall = far.stream().filter(x -> "lab hall".equals(x.exhibit())).count();
+            if (nearHall < 20 || farHall < 8 || farHall >= nearHall) return false; // interior drops at far LOD
+            float CX = com.mindpalace.world.EinsteinCampus.CX, CZ = com.mindpalace.world.EinsteinCampus.CZ;
+            float R = com.mindpalace.world.EinsteinCampus.RADIUS;
+            for (var x : near) {
+                if (!"lab hall".equals(x.exhibit())) continue;
+                if (!Float.isFinite(x.x() + x.y() + x.z() + x.sx() + x.sy() + x.sz() + x.yaw() + x.r() + x.g() + x.b())) return false;
+                if (x.y() - x.sy() / 2f < -0.1f) return false;
+                float dx = x.x() - CX, dz = x.z() - CZ;
+                if (dx * dx + dz * dz > (R + 2f) * (R + 2f)) return false;
+            }
+            // bright-pass: the door lintel + pendulum bob + plaques must glow (luminance >= 0.9)
+            long brightHall = near.stream().filter(x -> "lab hall".equals(x.exhibit()) && x.emissive() && x.luminance() >= 0.9f).count();
+            return brightHall >= 3;
+        }));
         cs.add(new Case("telemetry.usesWalSoStartupDoesNotFsyncStall", () -> {
             // #382 (FINDING-H): assert on the TELEMETRY's own connection, not a
             // second one — journal_mode is persistent in the DB header (a fresh

@@ -19,6 +19,11 @@ import java.util.List;
  *   <li><b>Relativity clocks</b> - one at rest, one on a carousel at v = 0.866c, so its hand runs at 1/gamma = half speed;</li>
  *   <li><b>Cryostat</b> - a chandelier-shaped quantum computer with pulsing qubits.</li>
  * </ul>
+ * Plus a walk-in lab hall west of the plaza (M-255, step 255): a 7x7 building with a 2m
+ * doorway on the plaza face, a Foucault pendulum, an atom model and equation plaques inside.
+ * The hall walls exist twice in lockstep — as pure-geometry pieces in {@link #hall} and as
+ * footprint colliders in OutsideWorld.registerCampusHallColliders(), with the doorway as the
+ * only way in.
  * Everything is a coloured primitive, so the geometry is a pure function of (centre, time, detail): {@link #build}
  * returns the pieces and {@link #render} draws them. That makes the layout testable without a GL context.
  * The brightest pieces are deliberately above the bloom bright-pass (luminance 0.9, threshold 0.6 + 0.3), so the
@@ -33,6 +38,63 @@ public final class EinsteinCampus {
     public static final float NEAR_DIST = 48f;
     /** Bloom intensity preset used while the player is on the campus (the hall is 0.55, courtyard 0.95, forest 0.75). */
     public static final float BLOOM_CAMPUS = 1.4f;
+
+    // ── walk-in lab hall (M-255, step 255) ────────────────────────────────
+    /**
+     * Hall centre, west-southwest of the plaza, campus-relative. Clearance
+     * audit at the default slot (-25.5, -8) — footprint x [-29,-22],
+     * z [-11.5,-4.5]:
+     * - collider ring annulus (R=17 +/- 0.8): nearest hall corner is 22.5 out from centre → 4.7m clear;
+     * - Tesla coil tower (-22, 0, extent z ~ +/-1.0): hall max z -4.5 → 3.5m clear (flicker arcs reach ~3.3, still clear);
+     * - west detector (-17, 0, 4.5 box): hall east face -22 → 2.75m clear;
+     * - SW beacon (-19.8, -19.8): 7.9m clear (beacons sit on the diagonals, the slot is off-axis on purpose);
+     * - plaza light-line cross at z=0: hall max z -4.5 → clear;
+     * - inside RADIUS=30 (centre 26.7 out; far roof corner 31.66 < the selftest's R+2=32 bound).
+     * The doorway sits on the +X wall — the plaza-facing face. Shifting
+     * HALL_X/HALL_Z moves the whole hall; the colliders follow via hallWalls().
+     */
+    public static final float HALL_X = -25.5f, HALL_Z = -8f;
+    /** Footprint: 7m x 7m, walls 2.8m tall. */
+    public static final float HALL_W = 7f, HALL_D = 7f, HALL_H = 2.8f;
+    /** The doorway: 2m wide, centred on the plaza-facing (+X) wall. The only way in. */
+    public static final float DOOR_W = 2f;
+    /** Wall thickness — hall() geometry and hallWalls() colliders share this constant. */
+    public static final float HALL_T = 0.3f;
+
+    /** One axis-aligned wall segment as a collider footprint (world coords, already offset by HALL_X/HALL_Z). */
+    public static final class HallWall {
+        public final float minX, maxX, minZ, maxZ;
+        HallWall(float minX, float minZ, float maxX, float maxZ) {
+            this.minX = minX; this.minZ = minZ; this.maxX = maxX; this.maxZ = maxZ;
+        }
+        public boolean contains(float x, float z, float pad) {
+            return x > minX - pad && x < maxX + pad && z > minZ - pad && z < maxZ + pad;
+        }
+    }
+
+    /**
+     * The hall's wall colliders in WORLD coordinates — the SAME boxes
+     * OutsideWorld.registerCampusHallColliders() registers. Exposed so the
+     * selftest and the E2E tour can reason about the geometry without an
+     * OutsideWorld instance. Five walls; the plaza-facing wall is split into
+     * two segments flanking a {@link #DOOR_W} centred doorway.
+     */
+    public static HallWall[] hallWalls() {
+        float x0 = HALL_X - HALL_W / 2f, x1 = HALL_X + HALL_W / 2f;   // west / east face (campus-relative)
+        float z0 = HALL_Z - HALL_D / 2f, z1 = HALL_Z + HALL_D / 2f;
+        float t = HALL_T;
+        float doorHalf = DOOR_W / 2f;
+        float wx0 = CX + x0, wx1 = CX + x1;                           // to world coordinates
+        float wz0 = CZ + z0, wz1 = CZ + z1;
+        return new HallWall[]{
+            new HallWall(wx0, wz0, wx1, wz0 + t),                     // south wall (full)
+            new HallWall(wx0, wz1 - t, wx1, wz1),                     // north wall (full)
+            new HallWall(wx0, wz0, wx0 + t, wz1),                     // west wall (full)
+            new HallWall(wx1 - t, wz0, wx1, CZ + HALL_Z - doorHalf),  // east wall, door south jamb
+            new HallWall(wx1 - t, CZ + HALL_Z + doorHalf, wx1, wz1)   // east wall, door north jamb
+        };
+    }
+
     /** The moving clock travels at v = sqrt(3)/2 c, so gamma = 1 / sqrt(1 - v^2) = 2. */
     public static final float GAMMA = 2.0f;
     /** The rest clock's hand, radians per second. The moving clock's hand turns at REST_RATE / GAMMA. */
@@ -63,10 +125,11 @@ public final class EinsteinCampus {
 
     /** Build every piece for this instant. {@code near} = full detail, else the distant silhouette only. */
     public static List<Piece> build(float floorY, float time, boolean near) {
-        List<Piece> p = new ArrayList<>(near ? 420 : 130);
+        List<Piece> p = new ArrayList<>(near ? 460 : 135);
         plaza(p, floorY, near);
         collider(p, floorY, time, near);
         beacons(p, floorY, time);
+        hall(p, floorY, time, near);
         if (!near) return p;
         spacetime(p, floorY, time);
         tesla(p, floorY, time);
@@ -107,8 +170,9 @@ public final class EinsteinCampus {
 
     // exhibit 1 - collider ---------------------------------------------------
 
-    static final int MAGNETS = 36;
-    static final float RING_R = 17f;
+    public static final int MAGNETS = 36;
+    /** Collider ring radius — public because the hall-clearance selftest (campus.hallInterior*) brackets the annulus with it. */
+    public static final float RING_R = 17f;
 
     private static void collider(List<Piece> p, float fy, float time, boolean near) {
         int step = near ? 1 : 2;
@@ -143,7 +207,76 @@ public final class EinsteinCampus {
         }
     }
 
-    // exhibit 2 - spacetime lattice --------------------------------------------
+    // ── the walk-in lab hall (M-255, step 255) ─────────────────────────────
+
+    /**
+     * The lab hall: a 7x7 walk-in building west of the plaza. All coordinates
+     * here are CAMPUS-RELATIVE (the {@link #add} helper offsets by CX/CZ) and
+     * the real colliders live in OutsideWorld.registerCampusHallColliders() —
+     * five wall footprints in WORLD coordinates with a 2m doorway on the
+     * plaza face as the only way in — expressed once in {@link #hallWalls()}
+     * so both sides stay in lockstep (selftest
+     * campus.hallWallsBlockExceptTheDoor proves both sides from that source).
+     */
+    private static void hall(List<Piece> p, float fy, float time, boolean near) {
+        float t = HALL_T;                                           // wall thickness (= hallWalls()'s colliders)
+        float x0 = HALL_X - HALL_W / 2f, x1 = HALL_X + HALL_W / 2f; // west / east (plaza-facing) face, campus-relative
+        float z0 = HALL_Z - HALL_D / 2f, z1 = HALL_Z + HALL_D / 2f;
+        float doorHalf = DOOR_W / 2f;
+        float wallY = fy + HALL_H / 2f;
+        // floor slab (drawn FIRST, cube → colour shader bound before hex prisms) + flat roof cap
+        add(p, "lab hall", false, HALL_X, fy + 0.05f, HALL_Z, HALL_W, 0.1f, HALL_D, 0f, 0.16f, 0.17f, 0.2f, false);
+        add(p, "lab hall", false, HALL_X, fy + HALL_H + 0.1f, HALL_Z, HALL_W + 0.4f, 0.2f, HALL_D + 0.4f, 0f, 0.3f, 0.32f, 0.38f, false);
+        // south wall / north wall / west wall (closed)
+        add(p, "lab hall", false, HALL_X, wallY, z0 + t / 2f, HALL_W, HALL_H, t, 0f, 0.42f, 0.44f, 0.5f, false);
+        add(p, "lab hall", false, HALL_X, wallY, z1 - t / 2f, HALL_W, HALL_H, t, 0f, 0.42f, 0.44f, 0.5f, false);
+        add(p, "lab hall", false, x0 + t / 2f, wallY, HALL_Z, t, HALL_H, HALL_D, 0f, 0.42f, 0.44f, 0.5f, false);
+        // east (plaza-facing) wall: two segments flanking the doorway + a glowing lintel above it
+        add(p, "lab hall", false, x1 - t / 2f, wallY, HALL_Z - doorHalf - (HALL_D / 2f - doorHalf) / 2f,
+            t, HALL_H, HALL_D / 2f - doorHalf, 0f, 0.42f, 0.44f, 0.5f, false);
+        add(p, "lab hall", false, x1 - t / 2f, wallY, HALL_Z + doorHalf + (HALL_D / 2f - doorHalf) / 2f,
+            t, HALL_H, HALL_D / 2f - doorHalf, 0f, 0.42f, 0.44f, 0.5f, false);
+        add(p, "lab hall", true, x1 - t / 2f, fy + HALL_H - 0.15f, HALL_Z, t, 0.3f, DOOR_W, 0f,
+            1.0f, 0.95f, 0.4f, true);                           // glowing lintel marks the door (lum 0.92 — clears the bright-pass)
+        // door threshold strip (visible from far — the "enter here" sign)
+        add(p, "lab hall", true, x1 + 0.25f, fy + 0.06f, HALL_Z, 0.5f, 0.04f, DOOR_W, 0f, 1.0f, 1.0f, 0.2f, true);
+        if (!near) return;
+
+        // ── interior (near detail only): Foucault pendulum + atom + plaques ──
+        // Foucault pendulum: wire, brass bob, and a swing plane that slowly
+        // precesses (the Earth-turns proof — on brand for the campus).
+        float precess = time * 0.05f;
+        float swing = (float) Math.sin(time * 1.1f) * 0.9f;      // bob travel along the swing axis
+        float sx = HALL_X + (float) Math.cos(precess) * swing, sz = HALL_Z + (float) Math.sin(precess) * swing;
+        add(p, "lab hall", false, HALL_X, fy + 2.0f, HALL_Z, 0.04f, 1.9f, 0.04f, 0f, 0.7f, 0.72f, 0.8f, false);  // wire
+        add(p, "lab hall", true, sx, fy + 0.85f, sz, 0.5f, 0.5f, 0.5f, 0f, 1.0f, 1.0f, 0.2f, true);              // brass bob, lum 0.93
+        // a ring of pegs marking the swing plane's envelope (readability)
+        for (int i = 0; i < 8; i++) {
+            float a = i * (float) Math.PI / 4f;
+            add(p, "lab hall", false, HALL_X + (float) Math.cos(a) * 1.5f, fy + 0.25f,
+                HALL_Z + (float) Math.sin(a) * 1.5f, 0.1f, 0.5f, 0.1f, 0f, 0.85f, 0.87f, 0.95f, false);
+        }
+        // atom model NW corner: nucleus + 3 orbit rings + one electron per ring
+        float ax = HALL_X - 1.9f, az = HALL_Z + 1.9f;
+        add(p, "lab hall", true, ax, fy + 1.15f, az, 0.35f, 0.35f, 0.35f, 0f, 1.0f, 0.85f, 0.15f, true);         // nucleus, lum 0.93
+        for (int o = 0; o < 3; o++) {
+            float oa = o * (float) Math.PI / 3f;
+            float orb = 0.85f;
+            add(p, "lab hall", true, ax + (float) Math.cos(oa) * orb, fy + 1.15f, az + (float) Math.sin(oa) * orb,
+                1.5f, 0.04f, 0.5f, (float) Math.toDegrees(oa), 0.3f, 1.0f, 1.0f, true);                          // orbit ring, lum 0.85
+            float ea = time * (1.3f + o * 0.4f) + o;              // the electron rides its ring
+            add(p, "lab hall", false, ax + (float) Math.cos(ea) * orb * 0.75f, fy + 1.15f,
+                az + (float) Math.sin(ea) * orb * 0.75f, 0.14f, 0.14f, 0.14f, 0f, 0.5f, 1.0f, 1.0f, true);       // electron, lum 0.92
+        }
+        // three equation plaques on the west wall (E, c, G) — pure channels, all clear the bright-pass
+        for (int i = 0; i < 3; i++) {
+            add(p, "lab hall", true, x0 + t + 0.06f, fy + 1.35f + (i % 2) * 0.2f, HALL_Z - 1.2f + i * 1.2f,
+                0.06f, 0.7f, 0.9f, 0f, 1.0f, 1.0f, 0.5f + 0.35f * i, true);
+        }
+        // two lab benches flanking the pendulum (solid, chest height)
+        add(p, "lab hall", false, HALL_X - 2.4f, fy + 0.45f, HALL_Z - 2.4f, 2.0f, 0.9f, 0.7f, 0f, 0.35f, 0.3f, 0.28f, false);
+        add(p, "lab hall", false, HALL_X + 2.4f, fy + 0.45f, HALL_Z - 2.4f, 2.0f, 0.9f, 0.7f, 0f, 0.35f, 0.3f, 0.28f, false);
+    }
 
     static final int GRID = 11;
 

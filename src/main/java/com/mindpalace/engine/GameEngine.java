@@ -9240,6 +9240,29 @@ public class GameEngine {
                     e2eWaypoint++; e2ePhaseTimer = 0;
                 }
             }
+            case 36 -> { // M-255 (step 255): INSIDE the walk-in lab hall — the
+                         // visual proof the hall exists and can be entered via
+                         // the real colliders: pendulum centred, atom model on
+                         // the left, equation plaques on the west wall, glowing
+                         // lintel + plaza beyond the doorway behind the camera.
+                if (shoot) {
+                    if (state != GameState.PLAYING) state = GameState.PLAYING;
+                    // eye at the hall centre, just off the pendulum's swing line,
+                    // looking northwest to catch the atom + plaques + west wall
+                    float eyeY = 1.7f;
+                    p.set(com.mindpalace.world.EinsteinCampus.CX + com.mindpalace.world.EinsteinCampus.HALL_X + 1.2f, eyeY,
+                          com.mindpalace.world.EinsteinCampus.CZ + com.mindpalace.world.EinsteinCampus.HALL_Z + 0.6f);
+                    Vector3f look = new Vector3f(com.mindpalace.world.EinsteinCampus.CX + com.mindpalace.world.EinsteinCampus.HALL_X - 1.9f,
+                        eyeY - 0.15f, com.mindpalace.world.EinsteinCampus.CZ + com.mindpalace.world.EinsteinCampus.HALL_Z + 1.9f);
+                    Vector3f aim = new Vector3f(look).sub(p).normalize();
+                    cam.setYaw((float) Math.toDegrees(Math.atan2(aim.x, aim.z)));
+                    cam.setPitch((float) Math.toDegrees(Math.asin(Math.max(-1f, Math.min(1f, aim.y)))));
+                    System.out.println("[E2E-NOTE] lab hall interior pos=" + p.x + "," + p.z
+                        + " exhibitWalls=" + com.mindpalace.world.EinsteinCampus.hallWalls().length);
+                    captureLabeled("37_lab_hall_interior");
+                    e2eWaypoint++; e2ePhaseTimer = 0;
+                }
+            }
             default -> { // done — clean exit for CI
                 // t_0c1374b0-era captureLabeled DEFERS the PNG write to this
                 // frame's render() tail. If the final waypoint advanced the
@@ -9250,7 +9273,7 @@ public class GameEngine {
                 // (observed: no [E2E-SHOT] 30 line). Wait one tick for the
                 // flushed write before exiting.
                 if (pendingShotLabel != null) return;
-                System.out.println("[E2E] tour complete — 36 waypoints captured. Exiting.");
+                System.out.println("[E2E] tour complete — 37 waypoints captured. Exiting.");
                 int exitCode = 0;
                 // MP-004 frame-time regression gate. Enable with -Dmindpalace.e2e.maxFrameMs=<ms> (the quiet-machine baseline is
                 // 23-54 ms per waypoint; 120 leaves headroom). Waypoint 1 is excluded (it holds startup). On a software

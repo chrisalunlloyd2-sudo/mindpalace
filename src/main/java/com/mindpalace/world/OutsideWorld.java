@@ -156,12 +156,33 @@ public class OutsideWorld {
      * the render paths also call it, so registration order no longer matters.
      */
     private boolean staticCollidersRegistered = false;
+    private boolean hallCollidersRegistered = false;
     public void registerStaticColliders() {
         if (staticCollidersRegistered) return;
         staticCollidersRegistered = true;
         addBox(colliders, mansionPos.x, mansionPos.z, 22f, 16f);   // matches renderMansion shell
         addBox(colliders, hospitalPos.x, hospitalPos.z, 18f, 12f); // matches renderHospital
         addBox(colliders, factoryPos.x, factoryPos.z, 30f, 20f);   // matches renderFactory
+        registerCampusHallColliders();
+    }
+
+    /**
+     * M-255 (step 255): the walk-in lab hall on the Einstein Campus — five
+     * wall footprints with a 2m doorway on the plaza face. The boxes come from
+     * EinsteinCampus.hallWalls() so geometry and collision can never drift;
+     * walk-in works because the doorway gap is between the two east segments,
+     * and everywhere else the interior is enclosed by walls that insideSolid()
+     * treats as solid. Idempotent; called from registerStaticColliders() so
+     * spawn validation and the first near-campus render both see them.
+     */
+    public void registerCampusHallColliders() {
+        if (hallCollidersRegistered) return;
+        hallCollidersRegistered = true;
+        for (com.mindpalace.world.EinsteinCampus.HallWall hw : com.mindpalace.world.EinsteinCampus.hallWalls()) {
+            // Box takes (cx, cz, w, d); HallWall stores (minX, minZ, maxX, maxZ) already in world coords.
+            colliders.add(new Box((hw.minX + hw.maxX) / 2f, (hw.minZ + hw.maxZ) / 2f,
+                                  hw.maxX - hw.minX, hw.maxZ - hw.minZ));
+        }
     }
 
     /** Register a solid building box. Called during scene build. */
