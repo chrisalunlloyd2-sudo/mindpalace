@@ -131,22 +131,23 @@
 - [x] **253** (C) Bloom showcase: ESC > Video preset "Showcase" (intensity 1.4, threshold 0.5) and a visible HUD line of the current bloom value, so the effect is never invisible again
 - [ ] **254** (A) Decide whether the daily energy budget (bloom clamps to 0.55 after 20 min full-fat) should exempt the campus; today it does not
 - [x] **255** (C, b1156ad 2026-12-04) Walk-in lab hall for the campus: real colliders (5 wall footprints from EinsteinCampus.hallWalls(), 2m doorway on the plaza face via OutsideWorld.registerCampusHallColliders), interior exhibits you can stand inside (Foucault pendulum with precessing swing, atom model, equation plaques, benches); 3 hardening cases green (172/172, hallWallsBlockExceptTheDoor / hallInteriorStandableAndClearOfExhibits / hallGeometryRendersBothLodsAndClearsBrightPass); E2E waypoint 36 stands inside the hall (37_lab_hall_interior); tour count synced 37
-- [ ] **256** (C) Dev-lab world: a CI pipeline you can walk along (stages as gates, test lab devices as live status, red/green flows)
-- [ ] **257** (C) Engineering world: a bridge/gear-train yard where load and stress are drawn as colour (finite-element look)
-- [ ] **258** (C) Observatory world: telescope dome, orbit lines, a light-cone floor (past/future cone from the player's position)
-- [ ] **259** (C) Cryptography vault world (links the Enigma plugboard): rotors you can set, a live Banburismus score
-- [ ] **260** (C) Quantum garden world: superposed flowers that collapse when looked at (visibility-driven state)
-- [ ] **261** (C) Per-exhibit info plaques via the font renderer (what the exhibit shows and which law it illustrates)
-- [ ] **262** (C) Exhibits reflect the repo: collider beam brightness = commit rate, lattice sag = repo size, clocks = CI time vs wall time
-- [ ] **263** (C) Sound per exhibit (Tesla crackle, collider hum pitched by bunch speed) on the existing audio engine
-- [ ] **264** (C) Time dilation you can feel: stepping on the carousel slows the player's own HUD clock by 1/gamma
-- [ ] **265** (C) A teleporter pad on the campus plaza back to the palace
-- [ ] **266-275** (C/H) Ten more districts, one per engineering discipline (Hermes preps each card: layout sketch, exhibits, bloom colour, test list)
-- [ ] **276** (C) Draw-call budget: campus <= 330 pieces near, <= 130 far; measure FPS on the 12 GB box with the live roster
-- [ ] **277** (C) World map screen lists the districts with their bloom colour
-- [ ] **278** (C) Day/night variants (beacons and tubes brighter at night)
-- [ ] **279** (C) Selftest: every district passes the same contract (finite, bounded, bright enough, clear of the others)
-- [ ] **280** (A) Phase review: which worlds to keep
+- [ ] **256** (C, Architect idea 2026-12-04) **Hebbian quorum tunes LLM settings**: a settings genome per lane (num_ctx {2048,4096,8192}, temperature, repeat_penalty, top_p, ModelRouter tier) applied per-request via OllamaClient options — NEVER the OLLAMA_* env (machine law, MAX=2/q8_0/CTX=8192 stay). Hebbian weight update w += eta*reward on co-firing with good cycles (sensors: steps 169/174 — refusal regex, echo rate, reply drift; reward = refusal-free + on-voice + tokens/s), decay w -= lambda when idle. Peak-weight setting is proposed through the FOW-gated WeightedQuorumVote (3-voter roster); APPROVE swaps the lane default live, reward drop decays it out (same rollback doctrine as step 195's losing adapter). Genome clamps inside small-box budgets. New class agent/sims/SettingsGenome (or HebbianTuner) — pure weight math, hardening-suite testable. GATED ON: steps 169 (drift metric) + 174 (refusal detector) existing first, else the votes are noise dressed as learning; flag-gated behind mindpalace.hebbianSettings default-off until the Architect sees an A/B.
+- [ ] **257** (C) Dev-lab world: a CI pipeline you can walk along (stages as gates, test lab devices as live status, red/green flows)
+- [ ] **258** (C) Engineering world: a bridge/gear-train yard where load and stress are drawn as colour (finite-element look)
+- [ ] **259** (C) Observatory world: telescope dome, orbit lines, a light-cone floor (past/future cone from the player's position)
+- [ ] **260** (C) Cryptography vault world (links the Enigma plugboard): rotors you can set, a live Banburismus score
+- [ ] **261** (C) Quantum garden world: superposed flowers that collapse when looked at (visibility-driven state)
+- [ ] **262** (C) Per-exhibit info plaques via the font renderer (what the exhibit shows and which law it illustrates)
+- [ ] **263** (C) Exhibits reflect the repo: collider beam brightness = commit rate, lattice sag = repo size, clocks = CI time vs wall time
+- [ ] **264** (C) Sound per exhibit (Tesla crackle, collider hum pitched by bunch speed) on the existing audio engine
+- [ ] **265** (C) Time dilation you can feel: stepping on the carousel slows the player's own HUD clock by 1/gamma
+- [ ] **266** (C) A teleporter pad on the campus plaza back to the palace
+- [ ] **267-276** (C/H) Ten more districts, one per engineering discipline (Hermes preps each card: layout sketch, exhibits, bloom colour, test list)
+- [ ] **277** (C) Draw-call budget: campus <= 330 pieces near, <= 130 far; measure FPS on the 12 GB box with the live roster
+- [ ] **278** (C) World map screen lists the districts with their bloom colour
+- [ ] **279** (C) Day/night variants (beacons and tubes brighter at night)
+- [ ] **280** (C) Selftest: every district passes the same contract (finite, bounded, bright enough, clear of the others)
+- [ ] **281** (A) Phase review: which worlds to keep
 
 ## Order
 H (stability) → I (voice) → J (data/LoRA) with K (Hermes) running alongside → L.
