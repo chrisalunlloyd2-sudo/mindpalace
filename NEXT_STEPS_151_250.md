@@ -130,7 +130,7 @@
 - [ ] **252** (C) Screenshot the campus: add an E2E waypoint (does not renumber the tour) and read the PNG; tune colours/proportions from the picture
 - [x] **253** (C) Bloom showcase: ESC > Video preset "Showcase" (intensity 1.4, threshold 0.5) and a visible HUD line of the current bloom value, so the effect is never invisible again
 - [ ] **254** (A) Decide whether the daily energy budget (bloom clamps to 0.55 after 20 min full-fat) should exempt the campus; today it does not
-- [ ] **255** (C) Walk-in lab hall for the campus: real colliders, a door, interior exhibits you can stand inside
+- [x] **255** (C, b1156ad 2026-12-04) Walk-in lab hall for the campus: real colliders (5 wall footprints from EinsteinCampus.hallWalls(), 2m doorway on the plaza face via OutsideWorld.registerCampusHallColliders), interior exhibits you can stand inside (Foucault pendulum with precessing swing, atom model, equation plaques, benches); 3 hardening cases green (172/172, hallWallsBlockExceptTheDoor / hallInteriorStandableAndClearOfExhibits / hallGeometryRendersBothLodsAndClearsBrightPass); E2E waypoint 36 stands inside the hall (37_lab_hall_interior); tour count synced 37
 - [ ] **256** (C) Dev-lab world: a CI pipeline you can walk along (stages as gates, test lab devices as live status, red/green flows)
 - [ ] **257** (C) Engineering world: a bridge/gear-train yard where load and stress are drawn as colour (finite-element look)
 - [ ] **258** (C) Observatory world: telescope dome, orbit lines, a light-cone floor (past/future cone from the player's position)
