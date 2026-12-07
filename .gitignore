@@ -66,3 +66,4 @@ NEXT_STEPS.md
 mindpalace-live.jar.bak-*
 /logs/
 config/bump_journal.json
+dependency-reduced-pom.xml
