@@ -61,3 +61,8 @@ game_console.err.log
 # 2026-10-20: #41 orchestrator state (per-agent rediscovery skip)
 .alice_state.json
 NEXT_STEPS.md
+
+# local operational artifacts (2026-12-06)
+mindpalace-live.jar.bak-*
+/logs/
+config/bump_journal.json
