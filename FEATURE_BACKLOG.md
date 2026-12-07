@@ -111,7 +111,7 @@ the scout says "game down", and nobody knows why. Sweeping them converts
 |---|------|-----|------|
 | 9 | Multiplayer client contract (BACKLOG 7, step 147) | gameplay | M5; contract doc before any socket code (the port-probe lesson) |
 | 10 | BDI_FSM agent as a player (BACKLOG, Architect 2026-09-01) | gameplay | bridge suite stays green; needs BDI repo cloned into repos/ |
-| 11 | Quorum push gate (step 96, M3 of 3-month plan) | github | after slider determinism lands |
+| 11 | ~~Quorum push gate (step 96, M3 of 3-month plan)~~ SHIPPED 43f75b7 (fixes #126) | github | done |
 | 12 | Control Panel subapp (BACKLOG 9) | subapps | after installer QA (item 2) proves install surface |
 
 ## Tier 4 — SOMEDAY (parked, cheap to revisit)

@@ -61,7 +61,7 @@ phase (v1.1.0-beta1 is live).
 - [x] Render the outside world in small chunks at once (streaming, not all-at-once) — WorldBuilder.chunkVisibleAt (WorldBuilder.java:75) + OutsideWorld chunked draw
 - [ ] Diablo/Zelda-style top-down view (low overhead)
 - [ ] Trees (Fibonacci), water, lake, sun, sunset, moon, day/night cycle
-- [ ] Local weather sync (real weather → in-game weather) — reconciled 2026-10-06: only a deterministic day-of-year pseudo-weather ships (`OutsideWorld.weather()`, no network); a real weather source is still open
+- [x] Local weather sync (real weather → in-game weather) — shipped d6203e7 (2026-12-01): `OutsideWorld.weather()` prefers a live weather file (`~/.mindpalace/live_weather.json`, re-read ≤30 s, >3 h stale falls back to the seasonal day-of-year clock); SNOW draws falling flakes. The feed itself is a private local tool, no location or network code lives in this repo
 
 ---
 
@@ -141,7 +141,7 @@ phase (v1.1.0-beta1 is live).
 - [ ] Diablo/Zelda-style top-down view (low overhead, like Pokémon)
 - [ ] Emaculately beautiful: trees (Fibonacci sequence), water, lake, sun, sunset
 - [x] Moon + day/night cycle synced to the real clock (b8f2f9e sun/moon/stars billboarded on the sky dome; phase from the real hour, 64a141c)
-- [ ] Local weather sync (real weather → in-game weather) — reconciled 2026-10-06: only a deterministic day-of-year pseudo-weather ships (`OutsideWorld.weather()`, no network); a real weather source is still open
+- [x] Local weather sync (real weather → in-game weather) — shipped d6203e7 (2026-12-01): `OutsideWorld.weather()` prefers a live weather file (`~/.mindpalace/live_weather.json`, re-read ≤30 s, >3 h stale falls back to the seasonal day-of-year clock); SNOW draws falling flakes. The feed itself is a private local tool, no location or network code lives in this repo
 
 ### 5.2 Block Building
 > **Not built, and not the `blocks/` package** (#375). `com.mindpalace.blocks` (`Block`, `BlockRegistry`, `FireBlock`, `FireflyBlock`, `FrostBlock`, `WeatherBlock`) is the MP-20 ambient visual-effect layers composed at the bloom-apply seam; one `Block` is one visual sector, not a player-placeable object. Phase 5.2 needs its own package (e.g. `com.mindpalace.build`). Until a TASK card asks for it, these three items are **DEFERRED**.
