@@ -78,6 +78,14 @@ system — the world is running right now, most hours of most days.
    `MINDPALACE_BUMP_JOURNAL`) blocks the 4th+ repeat of the same
    channel+target+ask sha256 (`repeat-post-over-limit`) — the #397
    signature (7 auto-bumps over 4 days). Fail-closed like the email lane.
+11. **Throttle issue filing to the queue's drain rate.** Filing faster than
+   Hermes closes only deepens the backlog (the rule-7 throughput trap).
+   Before filing any `hermes-queue` issue, count the open ones
+   (`gh issue list --label hermes-queue --state open --json number --jq length`).
+   At 25 or more open, or when closes in the last 7 days are under 25% of
+   opens, file nothing new except a regression or a governance incident;
+   comment on the oldest stale item instead. Below that, file at most 3 per
+   run. Report the counts in every run summary, even when 0 were filed.
 
 ## Build & verify
 ```
