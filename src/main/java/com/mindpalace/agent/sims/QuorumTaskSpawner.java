@@ -247,6 +247,18 @@ sb.append("---\n");
 
     /** Live spawn via hermes CLI. Never invoked in capture mode. */
     private static SpawnOutcome spawnOnKanban(String title, String body, String cycleId) {
+        // t_c41807ca spawn-loss fix (2026-12-13): plain ASCII '"' in card text is
+        // Win32 quote-toggle detonator. Depending on which route the hermes binary
+        // resolves through (bare .exe, or a cmd.exe-interpreted shim), an embedded
+        // quote closes the current quoted region and the rest of the argument
+        // leaks as stray positional tokens — the CLI then exits 2 ("unrecognized
+        // arguments: ... </title>") and the card dies as SPAWN_FAILED. Ledger
+        // showed ~50% of December spawns lost this way (148 ok / 152 failed).
+        // Sanitize BOTH fields at this one choke point: kill every ASCII double
+        // quote (-> apostrophe) and carriage returns (CRLF halves would re-split).
+        // Capture mode is untouched — selftest 37a asserts byte-faithful dossiers.
+        title = sanitizeKanbanText(title);
+        body = sanitizeKanbanText(body);
         List<String> argv = new ArrayList<>();
         argv.add(resolveHermesBinary());
         argv.add("kanban");
@@ -340,6 +352,29 @@ sb.append("---\n");
             : null;
         if (known != null && Files.isRegularFile(known)) return known.toString();
         return "hermes";
+    }
+
+    /**
+     * Win32 quote-toggle sanitizer for live spawn text (t_c41807ca, 2026-12-13).
+     * ASCII double quotes toggle the quoted region in a Win32 command line the
+     * moment any cmd.exe-style re-tokenization sits in the route, and a lone
+     * CR splits an argument at the toggle seam. Replace quotes with
+     * apostrophes (readable, ASCII) and drop CR outright (LF remains, so
+     * Markdown body structure survives). Plain ASCII always; NULs are not
+     * representable in a command line at all.
+     */
+    public static String sanitizeKanbanText(String s) {
+        if (s == null || s.isEmpty()) return s;
+        boolean dirty = false;
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '"') { sb.append('\''); dirty = true; }
+            else if (c == '\r') { dirty = true; } // drop CR, keep LF
+            else if (c == '\0') { dirty = true; } // drop NUL
+            else sb.append(c);
+        }
+        return dirty ? sb.toString() : s;
     }
 
     /** Capture-mode record: what WOULD have been sent to the board. */

@@ -6162,6 +6162,24 @@ public class GameEngine {
                 }
             }
             quorumReadabilityOk = noPoison && glyphsOk && spawnedOk;
+
+            // (e) spawn-text sanitizer (t_c41807ca): the Win32 route to the
+            //     hermes CLI quote-toggles on embedded '"' (and a bare CR
+            //     splits the argument at the seam), so live card text must
+            //     arrive quote-free. Capture stays byte-faithful; the
+            //     sanitizer is asserted directly here instead.
+            String spawnRaw = "Log result: \"Q_X\": done\r\n---\nSpawned via \"hermes\"\nend\0tail";
+            String spawnClean = com.mindpalace.agent.sims.QuorumTaskSpawner.sanitizeKanbanText(spawnRaw);
+            boolean sanitizerOk = spawnClean != null
+                && !spawnClean.contains("\"")
+                && !spawnClean.contains("\r")
+                && spawnClean.contains("'Q_X'")
+                && spawnClean.contains("\n")
+                && spawnClean.equals(com.mindpalace.agent.sims.QuorumTaskSpawner
+                    .sanitizeKanbanText(spawnClean))
+                && "plain text".equals(com.mindpalace.agent.sims.QuorumTaskSpawner
+                    .sanitizeKanbanText("plain text"));
+            quorumReadabilityOk = quorumReadabilityOk && sanitizerOk;
         } catch (Exception e) {
             System.out.println("      quorum readability error: " + e);
             quorumReadabilityOk = false;
