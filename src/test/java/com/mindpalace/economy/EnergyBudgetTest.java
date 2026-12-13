@@ -36,8 +36,9 @@ class EnergyBudgetTest {
         b.spend(EnergyBudget.ALLOWANCE_PER_DAY, "test-drain");
         assertTrue(b.degraded());
 
-        b.tick(day2);
         assertTrue(b.maybeRollover(day2), "new day rolls the ledger");
+        assertFalse(b.maybeRollover(day2), "a second roll on the same day is a no-op");
+        b.tick(day2); // tick on an already-rolled day changes nothing
         assertFalse(b.degraded(), "fresh allowance restores full-fat mode");
         assertEquals(EnergyBudget.ALLOWANCE_PER_DAY, b.remaining(), 0.001);
     }
@@ -58,15 +59,19 @@ class EnergyBudgetTest {
         EnergyBudget b = new EnergyBudget();
         b.maybeRollover(T0);
 
-        // Two 5s drips: 10 units/sec each = 100 units total.
+        // The first drip after a rollover has dt = 0 (stamp was set by the roll).
         b.drip(10.0, T0);
-        b.drip(10.0, T0 + 5_000);
-        assertEquals(100.0, EnergyBudget.ALLOWANCE_PER_DAY - b.remaining(), 0.001);
+        assertEquals(0.0, EnergyBudget.ALLOWANCE_PER_DAY - b.remaining(), 0.001);
 
-        // A 10-minute hitch is clamped to the 250ms ceiling (max 2.5s of drip).
-        b.drip(10.0, b.remaining() >= 0 ? T0 + 5_000 + 600_000 : T0);
+        // dt is clamped to 250 ms, so a drip 5 s later still burns only 10 u/s * 0.25 s.
+        b.drip(10.0, T0 + 5_000);
+        assertEquals(2.5, EnergyBudget.ALLOWANCE_PER_DAY - b.remaining(), 0.001,
+            "5 s gap clamped to the 250 ms ceiling");
+
+        // A 10-minute hitch is clamped the same way: one more 2.5 units, not 6000.
+        b.drip(10.0, T0 + 5_000 + 600_000);
         double spentAfterClamp = EnergyBudget.ALLOWANCE_PER_DAY - b.remaining();
-        assertEquals(102.5, spentAfterClamp, 0.001, "hitch drip clamped to 250ms");
+        assertEquals(5.0, spentAfterClamp, 0.001, "hitch drip clamped to 250ms");
 
         // Drip caps at the allowance, never goes negative in remaining().
         b.drip(1_000_000.0, T0 + 610_000);
@@ -84,9 +89,9 @@ class EnergyBudgetTest {
         assertTrue(b.degradeEdge(), "healthy -> degraded is an edge");
         assertFalse(b.degradeEdge(), "staying degraded is not a new edge");
         b.maybeRollover(T0 + EnergyBudget.DAY_MS);
-        assertFalse(b.degradeEdge(), "rollover alone is not an edge until read");
-        assertFalse(b.degraded());
-        assertTrue(b.degradeEdge(), "degraded -> healthy is an edge");
+        assertFalse(b.degraded(), "degraded() is a pure read and never moves the edge state");
+        assertTrue(b.degradeEdge(), "degraded -> healthy is an edge, reported on the first read after rollover");
+        assertFalse(b.degradeEdge(), "staying healthy is not a new edge");
     }
 
     @Test

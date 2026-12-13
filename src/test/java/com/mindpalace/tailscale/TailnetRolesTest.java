@@ -1,5 +1,6 @@
 package com.mindpalace.tailscale;
 
+import com.mindpalace.tailscale.TailnetRoles.Scope;
 import org.junit.jupiter.api.Test;
 
 import java.util.Set;
@@ -22,7 +23,9 @@ class TailnetRolesTest {
 
     private static Scope scope() {
         return new Scope(Set.of("owner@example.com"),           // architect logins
-            Set.of("friend@example.com"),                      // allowlisted users
+            // Untagged peers must be allowlisted; an architect login that is
+            // not in allowUsers is (correctly) refused, as defaultScope() adds both.
+            Set.of("friend@example.com", "owner@example.com"), // allowlisted users
             Set.of("TAG:Architect", "tag:builder", "tag:voter", "tag:spectator"));
     }
 
