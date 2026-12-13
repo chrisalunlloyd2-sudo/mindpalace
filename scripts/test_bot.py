@@ -40,7 +40,8 @@ EXPECTED_LABELS = ["01_spawn_view", "02_rotor_rings", "03_turing_tape",
                    "26_options_audio", "27_options_music", "28_options_agents",
                    "29_options_evolution", "30_options_theme",
                    "31_door_mid_dissolve", "32_door_portal_open", "33_door_swirl",
-                   "34_gist_wall_p2", "35_bloom_showcase", "36_einstein_campus"]
+                   "34_gist_wall_p2", "35_bloom_showcase", "36_einstein_campus",
+                   "37_lab_hall_interior"]
 # shots are written as NN_label_MM.png (waypoint + frame index)
 
 
