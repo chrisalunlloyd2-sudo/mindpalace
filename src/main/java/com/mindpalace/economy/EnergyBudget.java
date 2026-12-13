@@ -79,14 +79,15 @@ public class EnergyBudget {
 
     /** True = the day's allowance is spent — systems should degrade. */
     public synchronized boolean degraded() {
-        boolean d = remaining() <= 0.0;
-        wasDegraded = d;
-        return d;
+        return remaining() <= 0.0;
     }
 
     /** Transition detector (edge): true exactly when `degraded()` changed
      *  since the last call — for one-line telemetry, never per-frame spam. */
     public synchronized boolean degradeEdge() {
+        // degraded() is a pure read; only this method advances wasDegraded, so
+        // the comparison below sees the previous call's state (it used to be
+        // overwritten by degraded() first, so the edge could never fire).
         boolean d = degraded();
         boolean e = (d != wasDegraded);
         wasDegraded = d;
