@@ -26,6 +26,11 @@ SINCE2 = "2026-10-23"   # last documented commit date (marker1 freeze point, iss
 TITLE2 = "1.1.0-beta1 ext2 ({since} .. {{head_date}}) — deterministic git-log extension (issue #412)".format(
     since=SINCE2
 )
+MARKER3 = "<!-- extend_changelog:v1.1.0-beta1-ext3 -->"
+SINCE3 = "2026-11-20"   # last documented commit date (marker2 freeze point, issue #457)
+TITLE3 = "1.1.0-beta1 ext3 ({since} .. {{head_date}}) — deterministic git-log extension (issue #457)".format(
+    since=SINCE3
+)
 
 # Extension windows in generation order; every window absent from the file is
 # generated (additive, at EOF) — existing content is never rewritten, so
@@ -33,6 +38,7 @@ TITLE2 = "1.1.0-beta1 ext2 ({since} .. {{head_date}}) — deterministic git-log 
 WINDOWS = [
     {"marker": MARKER1, "since": SINCE1, "title": TITLE1},
     {"marker": MARKER2, "since": SINCE2, "title": TITLE2},
+    {"marker": MARKER3, "since": SINCE3, "title": TITLE3},
 ]
 
 # A bullet needs one of these prefixes; pure bookkeeping (docs sync, task
