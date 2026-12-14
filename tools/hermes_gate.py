@@ -95,5 +95,11 @@ if __name__ == "__main__":
         r = wait(cls, int(a[a.index("--max") + 1]) if "--max" in a else 600, job=job)
     else:
         print(__doc__); sys.exit(2)
+    try:  # advisory: publish so other systems can back off; never fails the gate
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import status_bus
+        status_bus.publish("hermes_gate", {"heavy_ok": r["ok"], "reason": r["reason"], "free_mb": r.get("free_mb"), "disk_q": r.get("disk_q")}, ttl=180)
+    except Exception:
+        pass
     print(json.dumps(r))
     sys.exit(0 if r["ok"] else BUSY)
