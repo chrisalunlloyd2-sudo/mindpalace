@@ -1,0 +1,183 @@
+diff --git a/a/gateway/kanban_watchers.py b/b/gateway/kanban_watchers.py
+index 9bf746b..2f917aa 100644
+--- a/a/gateway/kanban_watchers.py
++++ b/b/gateway/kanban_watchers.py
+@@ -929,6 +929,14 @@ class GatewayKanbanWatchersMixin:
+                         max_in_progress_per_profile,
+                     )
+ 
++        # Optional host-resource gate: kanban.spawn_gate_command is run once
++        # per tick before any card is claimed; exit 75 = "no room, try
++        # later" (cards stay ready), anything else = go. Not configured or
++        # unusable never blocks the board.
++        spawn_gate_command = (str(kanban_cfg.get("spawn_gate_command") or "")).strip() or None
++        if spawn_gate_command:
++            logger.info("kanban dispatcher: spawn_gate_command=%s", spawn_gate_command)
++
+         # UNIFY-3 read-only lane: kanban.max_in_progress_read_only caps how
+         # many cards flagged read_only (audits, doc reads, board hygiene)
+         # may run CONCURRENTLY, in addition to the heavy max_in_progress
+@@ -1054,6 +1062,7 @@ class GatewayKanbanWatchersMixin:
+                     default_assignee=default_assignee,
+                     max_in_progress_per_profile=max_in_progress_per_profile,
+                     max_in_progress_read_only=max_in_progress_read_only,
++                    spawn_gate_command=spawn_gate_command,
+                 )
+             except sqlite3.DatabaseError as exc:
+                 if _is_corrupt_board_db_error(exc):
+diff --git a/a/hermes_cli/kanban.py b/b/hermes_cli/kanban.py
+index 0c542b2..cfcbdc5 100644
+--- a/a/hermes_cli/kanban.py
++++ b/b/hermes_cli/kanban.py
+@@ -2162,12 +2162,15 @@ def _cmd_dispatch(args: argparse.Namespace) -> int:
+         max_spawn = cli_max if cli_max is not None else _coerce_positive_int(
+             _kanban_cfg.get("max_spawn")
+         )
++        # Optional host-resource gate: exit 0 = spawn, exit 75 = not now.
++        spawn_gate_command = (_kanban_cfg.get("spawn_gate_command") or "").strip() or None
+     except Exception:
+         default_assignee = None
+         max_in_progress_per_profile = None
+         max_in_progress = None
+         max_in_progress_read_only = None
+         max_spawn = getattr(args, "max", None)
++        spawn_gate_command = None
+     with kb.connect_closing() as conn:
+         res = kb.dispatch_once(
+             conn,
+@@ -2178,6 +2181,7 @@ def _cmd_dispatch(args: argparse.Namespace) -> int:
+             default_assignee=default_assignee,
+             max_in_progress_per_profile=max_in_progress_per_profile,
+             max_in_progress_read_only=max_in_progress_read_only,
++            spawn_gate_command=spawn_gate_command,
+         )
+     if getattr(args, "json", False):
+         print(json.dumps({
+@@ -2193,6 +2197,7 @@ def _cmd_dispatch(args: argparse.Namespace) -> int:
+             ],
+             "skipped_unassigned": res.skipped_unassigned,
+             "skipped_nonspawnable": res.skipped_nonspawnable,
++            "skipped_resource_gated": res.skipped_resource_gated,
+             "skipped_per_profile_capped": [
+                 {"task_id": tid, "assignee": who, "current": current}
+                 for (tid, who, current) in res.skipped_per_profile_capped
+diff --git a/a/hermes_cli/kanban_db.py b/b/hermes_cli/kanban_db.py
+index 063d956..fbc562d 100644
+--- a/a/hermes_cli/kanban_db.py
++++ b/b/hermes_cli/kanban_db.py
+@@ -5801,6 +5801,11 @@ class DispatchResult:
+     operator-actionable failure. Tracked separately so health telemetry
+     can distinguish "real stuck" (nothing spawned but spawnable work
+     available) from "correctly idle" (nothing spawnable in the queue)."""
++    skipped_resource_gated: list[str] = field(default_factory=list)
++    """Ready task ids left unclaimed this tick because the optional
++    ``kanban.spawn_gate_command`` reported the host has no room (exit 75).
++    NOT a failure: nothing was claimed or spawned, so no run starts, no
++    clock runs and no failure counter moves; the task is retried next tick."""
+     skipped_per_profile_capped: list[tuple[str, str, int]] = field(default_factory=list)
+     """Tasks deferred this tick because their assignee is already at
+     ``kanban.max_in_progress_per_profile`` (#21582). Each entry is
+@@ -7038,6 +7043,41 @@ def has_spawnable_review(conn: sqlite3.Connection) -> bool:
+     return False
+ 
+ 
++SPAWN_GATE_BUSY_EXIT = 75
++SPAWN_GATE_TIMEOUT_SECONDS = 20
++
++
++def _spawn_gate_open(command: Optional[str]) -> tuple[bool, str]:
++    """Ask the optional ``kanban.spawn_gate_command`` whether to spawn now.
++
++    Exit 0 -> open. Exit 75 (EX_TEMPFAIL, "busy, try later") -> closed; the
++    first line of stdout is the reason. Anything else (not configured, the
++    command is missing, crashes, times out, other exit codes) -> OPEN: an
++    unknown state must never stop the board. Run WITHOUT a shell: on
++    Windows the string goes to CreateProcess as-is (so quoted paths work;
++    ``shlex`` in non-POSIX mode would keep the quote characters), elsewhere
++    it is split with ``shlex``.
++    """
++    if not command or not str(command).strip():
++        return True, ""
++    import shlex
++    import subprocess
++    try:
++        proc = subprocess.run(
++            str(command) if os.name == "nt" else shlex.split(str(command)),
++            capture_output=True,
++            text=True,
++            timeout=SPAWN_GATE_TIMEOUT_SECONDS,
++        )
++    except Exception as exc:  # missing binary, timeout, bad quoting ...
++        _log.debug("kanban dispatch: spawn gate unusable (%s); treating as open", exc)
++        return True, ""
++    if proc.returncode == SPAWN_GATE_BUSY_EXIT:
++        lines = (proc.stdout or "").strip().splitlines()
++        return False, (lines[0][:200] if lines else "gate busy")
++    return True, ""
++
++
+ def dispatch_once(
+     conn: sqlite3.Connection,
+     *,
+@@ -7052,6 +7092,7 @@ def dispatch_once(
+     default_assignee: Optional[str] = None,
+     max_in_progress_per_profile: Optional[int] = None,
+     max_in_progress_read_only: Optional[int] = None,
++    spawn_gate_command: Optional[str] = None,
+ ) -> DispatchResult:
+     """Run one dispatcher tick under the board's single-writer lock.
+ 
+@@ -7087,6 +7128,7 @@ def dispatch_once(
+             default_assignee=default_assignee,
+             max_in_progress_per_profile=max_in_progress_per_profile,
+             max_in_progress_read_only=max_in_progress_read_only,
++            spawn_gate_command=spawn_gate_command,
+         )
+     with _dispatch_tick_lock(db_path) as held:
+         if not held:
+@@ -7104,6 +7146,7 @@ def dispatch_once(
+             default_assignee=default_assignee,
+             max_in_progress_per_profile=max_in_progress_per_profile,
+             max_in_progress_read_only=max_in_progress_read_only,
++            spawn_gate_command=spawn_gate_command,
+         )
+ 
+ 
+@@ -7121,6 +7164,7 @@ def _dispatch_once_locked(
+     default_assignee: Optional[str] = None,
+     max_in_progress_per_profile: Optional[int] = None,
+     max_in_progress_read_only: Optional[int] = None,
++    spawn_gate_command: Optional[str] = None,
+ ) -> DispatchResult:
+     """Run one dispatcher tick.
+ 
+@@ -7155,6 +7199,7 @@ def _dispatch_once_locked(
+     reap_worker_zombies()
+ 
+     result = DispatchResult()
++    _gate_state: list[tuple[bool, str]] = []  # evaluated lazily, once per tick
+     result.reclaimed = release_stale_claims(conn)
+     result.stale = detect_stale_running(
+         conn, stale_timeout_seconds=stale_timeout_seconds,
+@@ -7416,6 +7461,21 @@ def _dispatch_once_locked(
+                         {"reason": guard_reason},
+                     )
+             continue
++        # Optional host-resource gate (kanban.spawn_gate_command). Checked
++        # after every cheap skip and BEFORE claiming, so a refused tick
++        # leaves the card in `ready` with no run, no clock and no failure
++        # recorded. Evaluated at most once per tick.
++        if spawn_gate_command:
++            if not _gate_state:
++                _gate_state.append(_spawn_gate_open(spawn_gate_command))
++                if not _gate_state[0][0]:
++                    _log.info(
++                        "kanban dispatch: spawn gate closed (%s); not claiming this tick",
++                        _gate_state[0][1],
++                    )
++            if not _gate_state[0][0]:
++                result.skipped_resource_gated.append(row["id"])
++                continue
+         if dry_run:
+             result.spawned.append((row["id"], row_assignee, ""))
+             # Increment per-profile counter even in dry_run so the cap
