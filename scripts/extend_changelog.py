@@ -31,6 +31,11 @@ SINCE3 = "2026-11-20"   # last documented commit date (marker2 freeze point, iss
 TITLE3 = "1.1.0-beta1 ext3 ({since} .. {{head_date}}) — deterministic git-log extension (issue #457)".format(
     since=SINCE3
 )
+MARKER4 = "<!-- extend_changelog:v1.1.0-beta1-ext4 -->"
+SINCE4 = "2026-12-13"   # marker3 freeze point; catches the #457 drift autopsied 2026-12-18
+TITLE4 = "1.1.0-beta1 ext4 ({since} .. {{head_date}}) — deterministic git-log extension (issue #457)".format(
+    since=SINCE4
+)
 
 # Extension windows in generation order; every window absent from the file is
 # generated (additive, at EOF) — existing content is never rewritten, so
@@ -39,6 +44,7 @@ WINDOWS = [
     {"marker": MARKER1, "since": SINCE1, "title": TITLE1},
     {"marker": MARKER2, "since": SINCE2, "title": TITLE2},
     {"marker": MARKER3, "since": SINCE3, "title": TITLE3},
+    {"marker": MARKER4, "since": SINCE4, "title": TITLE4},
 ]
 
 # A bullet needs one of these prefixes; pure bookkeeping (docs sync, task
@@ -46,6 +52,15 @@ WINDOWS = [
 # v1.0.0 section's 199-commit -> 199-bullet selection.
 NOTABLE = re.compile(
     r"^(feat|fix|perf)(\(|:| )|^(MP-\d+|#\d+|E2E)\b|^fix\(|^feat\("
+    # 2026-12-18 (#457 4th recurrence autopsy): this repo's subject convention
+    # is "<lane>: <verb>" (quorum:, tools:, tests:, reports:, ...) and slashed
+    # "area/verb:" (docs/test:). The old bar matched ZERO December commits, so
+    # ext windows generated empty and their markers were never written ->
+    # CHANGELOG froze while commits flowed. Lane-prefixed subjects are notable
+    # by default now; EXCLUDE still carves bookkeeping lanes out.
+    r"|^(quorum|tools|tests|test|scripts|game|world|agent|engine|build|"
+    r"changelog|release|reports?|e2e|render|audio|music|net|security|deploy"
+    r"|selftest|hardening|collider|AGENTS|docs[/][a-z_]+): "
 )
 EXCLUDE = re.compile(
     r"NEXT_100|AGENTS\.md|ARCHITECTURE|CHANGELOG|PERFORMANCE\.md|"
