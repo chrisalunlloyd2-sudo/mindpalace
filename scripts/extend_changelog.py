@@ -40,18 +40,11 @@ TITLE4 = "1.1.0-beta1 ext4 ({since} .. {{head_date}}) — deterministic git-log 
 # Extension windows in generation order; every window absent from the file is
 # generated (additive, at EOF) — existing content is never rewritten, so
 # running the sweep is idempotent per-window and repeat-safe.
-MARKER5 = "<!-- extend_changelog:v1.1.0-beta1-ext5 -->"
-SINCE5 = "2026-12-13"   # auto-window appended by run_changelog_sweep.py
-TITLE5 = "1.1.0-beta1 ext5 ({since} .. {{head_date}}) — deterministic git-log extension (issue #457)".format(
-    since=SINCE5
-)
-
 WINDOWS = [
     {"marker": MARKER1, "since": SINCE1, "title": TITLE1},
     {"marker": MARKER2, "since": SINCE2, "title": TITLE2},
     {"marker": MARKER3, "since": SINCE3, "title": TITLE3},
     {"marker": MARKER4, "since": SINCE4, "title": TITLE4},
-    {"marker": MARKER5, "since": SINCE5, "title": TITLE5},
 ]
 
 # A bullet needs one of these prefixes; pure bookkeeping (docs sync, task
