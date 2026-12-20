@@ -113,6 +113,18 @@ public class QuorumTaskSpawner {
         }
     }
 
+    /**
+     * Quorum card spawning is on unless the env var or the system property says
+     * 0 / false / off / no (case-insensitive, trimmed). The system property wins
+     * when both are set, because it rides relaunchSelf's copied JVM args.
+     */
+    public static boolean spawnEnabled(String envValue, String propValue) {
+        String v = (propValue != null && !propValue.isBlank()) ? propValue : envValue;
+        if (v == null) return true;
+        String s = v.trim().toLowerCase(java.util.Locale.ROOT);
+        return !(s.equals("0") || s.equals("false") || s.equals("off") || s.equals("no"));
+    }
+
     /** Wire the telemetry sink (null = disabled). Called by AgentManager once. (t_deed6566) */
     public static void setTelemetrySink(java.util.function.BiConsumer<String, String> sink) {
         telemetrySink = sink;
@@ -141,6 +153,19 @@ public class QuorumTaskSpawner {
      */
     public static void handleApprovedProposal(WeightedQuorumVote.QuorumResult result) {
         if (!"APPROVED".equals(result.status)) return;
+
+        // Off-switch (Architect decision 2026-12-19): every Quorum card ended as a
+        // read-only no-op (write_actions=0) while eating worker slots ahead of real
+        // cards. MINDPALACE_QUORUM_SPAWN=0 (env) or -Dmindpalace.quorum.spawn=0 stops
+        // card creation; the verdict is still ledgered so approval rates stay
+        // measurable. Selftest capture mode is exempt so 37a keeps exercising spawn.
+        if (captureDirOverride == null && !spawnEnabled(
+                System.getenv("MINDPALACE_QUORUM_SPAWN"),
+                System.getProperty("mindpalace.quorum.spawn"))) {
+            try { ledgerAppendAny(result); } catch (Exception ignored) { /* best effort */ }
+            if (telemetrySink != null) telemetrySink.accept("spawn_disabled", result.proposalId);
+            return;
+        }
 
         try {
             // Collect agent suggestions (TASK_0126)

@@ -9,6 +9,13 @@
 GAME_VOTE_TIMEOUT_MS="${GAME_VOTE_TIMEOUT_MS:-180000}"
 GAME_JAVA_FLAGS="-Dprism.order=sw -Dprism.vsync=false -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -Xms256m -Xmx768m -Dmindpalace.vote.timeoutMs=${GAME_VOTE_TIMEOUT_MS}"
 [ -n "${GAME_VOTERS:-}" ] && GAME_JAVA_FLAGS="$GAME_JAVA_FLAGS -Dmindpalace.voters=${GAME_VOTERS}"
+# Quorum card off-switch (2026-12-19): MINDPALACE_QUORUM_SPAWN=0 in the launcher's env becomes a JVM flag,
+# so relaunchSelf (which copies JVM args) keeps spawning off across polite restarts.
+[ -n "${MINDPALACE_QUORUM_SPAWN:-}" ] && GAME_JAVA_FLAGS="$GAME_JAVA_FLAGS -Dmindpalace.quorum.spawn=${MINDPALACE_QUORUM_SPAWN}"
+# Same pattern for the dream cycle switch and the backup root (Chris 2026-12-20: backups repointed to
+# C:\mindpalace_backup via the user env var). Aria-GameSelfHeal sources this file, so its relaunches keep them.
+[ -n "${MINDPALACE_DREAM:-}" ] && GAME_JAVA_FLAGS="$GAME_JAVA_FLAGS -Dmindpalace.dream=${MINDPALACE_DREAM}"
+[ -n "${MINDPALACE_BACKUP_DIR:-}" ] && GAME_JAVA_FLAGS="$GAME_JAVA_FLAGS -Dmindpalace.backup.dir=$(cygpath -m "$MINDPALACE_BACKUP_DIR" 2>/dev/null || echo "$MINDPALACE_BACKUP_DIR")"
 export GAME_JAVA_FLAGS
 
 # Agent teams (off unless asked): GAME_TEAMS=1 turns the Ollama teams on; GAME_LANE=1 adds the lane seats

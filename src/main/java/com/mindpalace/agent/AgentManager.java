@@ -262,6 +262,10 @@ public class AgentManager {
         // races them. Observed: 39/1 with model-gate contention).
         if (!selfTest) {
             scheduler.scheduleWithFixedDelay(this::autonomousCycle, 30, CYCLE_MS / 1000, TimeUnit.SECONDS);
+            // Nightly dream cycle on the local seats (Chris, 2026-12-20). Checks every 10 min;
+            // fires once at the dream hour. Off: MINDPALACE_DREAM=0 / -Dmindpalace.dream=0.
+            scheduler.scheduleWithFixedDelay(
+                () -> com.mindpalace.agent.dream.DreamRunner.tick(ollama), 120, 600, TimeUnit.SECONDS);
         }
     }
 
