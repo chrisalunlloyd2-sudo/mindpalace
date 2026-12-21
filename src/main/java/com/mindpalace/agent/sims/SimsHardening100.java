@@ -1875,6 +1875,37 @@ public final class SimsHardening100 {
                 && tmpUsable > 0;
         }));
 
+        cs.add(new Case("agentSpawner.switchIntervalCap", () -> {
+            // Agent spawner: default on; 0/off disables; nothing before 90 s; one per 90 s; cap 3.
+            AgentSpawner sp = new AgentSpawner(2026L);
+            boolean ok = AgentSpawner.enabled(null, null) && !AgentSpawner.enabled("0", null)
+                && !AgentSpawner.enabled(null, "off") && AgentSpawner.enabled("0", "1");
+            ok &= sp.tick(89f, 5) == null && sp.spawned() == 0;
+            ok &= sp.tick(1f, 5) != null && sp.spawned() == 1;
+            ok &= sp.tick(89.5f, 5) == null;
+            int got = 1;
+            for (int i = 0; i < 40; i++) if (sp.tick(10f, 5) != null) got++;
+            ok &= got == AgentSpawner.MAX_SPAWNED && sp.spawned() == AgentSpawner.MAX_SPAWNED;
+            ok &= sp.tick(1000f, 5) == null;                       // capped for good
+            ok &= new AgentSpawner(1L).tick(1000f, 0) == null;     // no rooms, no spawn
+            ok &= new AgentSpawner(1L).tick(Float.NaN, 5) == null; // bad dt ignored
+            return ok;
+        }));
+
+        cs.add(new Case("agentSpawner.deterministicRoundRobin", () -> {
+            // Same seed -> same names/rooms/seeds; distinct names; rooms in range; prefixed Player-.
+            AgentSpawner a = new AgentSpawner(7L), b = new AgentSpawner(7L);
+            java.util.Set<String> names = new java.util.HashSet<>();
+            for (int i = 0; i < AgentSpawner.MAX_SPAWNED; i++) {
+                AgentSpawner.SpawnOrder x = a.tick(AgentSpawner.INTERVAL_S, 4);
+                AgentSpawner.SpawnOrder y = b.tick(AgentSpawner.INTERVAL_S, 4);
+                if (x == null || !x.equals(y)) return false;
+                if (!x.name().startsWith("Player-") || x.roomIndex() < 0 || x.roomIndex() >= 4) return false;
+                names.add(x.name());
+            }
+            return names.size() == AgentSpawner.MAX_SPAWNED;
+        }));
+
         cs.add(new Case("spawner.quorumSpawnOffSwitch", () -> {
             // MINDPALACE_QUORUM_SPAWN / -Dmindpalace.quorum.spawn: unset = on;
             // 0/false/off/no (any case, padded) = off; property beats env.
