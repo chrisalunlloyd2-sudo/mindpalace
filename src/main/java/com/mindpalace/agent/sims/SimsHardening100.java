@@ -1855,6 +1855,26 @@ public final class SimsHardening100 {
             } catch (Exception e) { return false; }
         }));
 
+        cs.add(new Case("backup.freeSpaceFloor", () -> {
+            // Floor (2026-12-20): default 10 GB; skip below it; unknown free space (-1) also skips.
+            long gb = 1024L * 1024 * 1024;
+            long tmpUsable;
+            try {
+                tmpUsable = java.nio.file.Files.getFileStore(
+                    java.nio.file.Path.of(System.getProperty("java.io.tmpdir"))).getUsableSpace();
+            } catch (java.io.IOException e) { return false; }
+            return com.mindpalace.backup.BackupManager.minFreeBytes(null) == 10 * gb
+                && com.mindpalace.backup.BackupManager.minFreeBytes("  ") == 10 * gb
+                && com.mindpalace.backup.BackupManager.minFreeBytes("abc") == 10 * gb
+                && com.mindpalace.backup.BackupManager.minFreeBytes("-3") == 10 * gb
+                && com.mindpalace.backup.BackupManager.minFreeBytes(" 2.5 ") == (long) (2.5 * gb)
+                && !com.mindpalace.backup.BackupManager.hasRoom((long) (8.07 * gb), 10 * gb)  // today's C:
+                && com.mindpalace.backup.BackupManager.hasRoom(10 * gb, 10 * gb)
+                && com.mindpalace.backup.BackupManager.hasRoom(11 * gb, 10 * gb)
+                && !com.mindpalace.backup.BackupManager.hasRoom(-1, 0)
+                && tmpUsable > 0;
+        }));
+
         cs.add(new Case("spawner.quorumSpawnOffSwitch", () -> {
             // MINDPALACE_QUORUM_SPAWN / -Dmindpalace.quorum.spawn: unset = on;
             // 0/false/off/no (any case, padded) = off; property beats env.
