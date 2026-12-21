@@ -35,6 +35,56 @@ public class BackupManager {
     private static final int MAX_CONSECUTIVE_COPY_FAILURES = 20;
     private static final long HASH_PAUSE_MS = 2;
     private volatile boolean destOk = true;
+    // Free-space floor (Muse/Chris 2026-12-20): C: had 8.07 GB free against a 31.3 GB mirror,
+    // so an unchecked crawl would fill the system drive. Below the floor a crawl does not start,
+    // and a running crawl stops (re-checked every FLOOR_RECHECK_FILES files).
+    public static final long DEFAULT_MIN_FREE_BYTES = 10L * 1024 * 1024 * 1024;
+    private static final int FLOOR_RECHECK_FILES = 500;
+    private final long minFreeBytes = minFreeBytes(System.getProperty("mindpalace.backup.minFreeGb"));
+    private volatile boolean belowFloor;
+    private int filesSinceFloorCheck;
+
+    /** Floor in bytes from -Dmindpalace.backup.minFreeGb; blank, unparsable or negative means 10 GB. */
+    public static long minFreeBytes(String prop) {
+        if (prop == null || prop.isBlank()) return DEFAULT_MIN_FREE_BYTES;
+        try {
+            double gb = Double.parseDouble(prop.trim());
+            if (gb < 0 || Double.isNaN(gb) || Double.isInfinite(gb)) return DEFAULT_MIN_FREE_BYTES;
+            return (long) (gb * 1024 * 1024 * 1024);
+        } catch (NumberFormatException e) {
+            return DEFAULT_MIN_FREE_BYTES;
+        }
+    }
+
+    /** Room to back up: usable bytes known (>= 0) and at or above the floor. Unknown (-1) means no. */
+    public static boolean hasRoom(long usableBytes, long floorBytes) {
+        return usableBytes >= 0 && usableBytes >= floorBytes;
+    }
+
+    private long usableBytes() {
+        try {
+            return Files.getFileStore(backupRoot).getUsableSpace();
+        } catch (IOException | RuntimeException e) {
+            return -1;
+        }
+    }
+
+    /** True when the backup drive is above the floor; logs loudly on every skip. */
+    private boolean aboveFloor(String when) {
+        long usable = usableBytes();
+        if (hasRoom(usable, minFreeBytes)) {
+            if (belowFloor) System.out.println("[Backup] free space on " + backupRoot + " is back above the floor ("
+                + formatBytes(usable) + " >= " + formatBytes(minFreeBytes) + "); resuming");
+            belowFloor = false;
+            return true;
+        }
+        belowFloor = true;
+        System.err.println("[Backup] !!! BACKUP SKIPPED (" + when + "): " + (usable < 0 ? "free space on "
+            + backupRoot + " could not be read" : "only " + formatBytes(usable) + " free on " + backupRoot)
+            + "; floor is " + formatBytes(minFreeBytes) + ". Nothing copied. Free space or point "
+            + "MINDPALACE_BACKUP_DIR at a bigger drive. !!!");
+        return false;
+    }
     private int consecutiveCopyFailures;
     // #381: the game's OWN Telemetry (same JVM). Registered by GameEngine at
     // startup; snapshotTo() on it replaces the torn-copy-prone file-by-file
@@ -90,7 +140,8 @@ public class BackupManager {
 
     /** Crawl the whole machine (C: user dir + AIGEN_SYS + hermes) and mirror to D:. */
     private void fullCrawl() {
-        if (!running || !ensureDest()) return;
+        if (!running || !ensureDest() || !aboveFloor("full crawl")) return;
+        filesSinceFloorCheck = 0;
         consecutiveCopyFailures = 0;
         String home = System.getProperty("user.home");
         List<Path> roots = new ArrayList<>();
@@ -109,7 +160,8 @@ public class BackupManager {
     }
 
     private void incrementalCrawl() {
-        if (!running || !ensureDest()) return;
+        if (!running || !ensureDest() || !aboveFloor("incremental crawl")) return;
+        filesSinceFloorCheck = 0;
         consecutiveCopyFailures = 0;
         String home = System.getProperty("user.home");
         crawl(Path.of(home, "AIGEN_SYS"));
@@ -127,6 +179,10 @@ public class BackupManager {
                     } catch (Exception e) {
                         backupErrors++;
                         if (backupErrors <= 5) System.err.println("[Backup] mirror failed: " + file + ": " + e.getMessage());
+                    }
+                    if (++filesSinceFloorCheck >= FLOOR_RECHECK_FILES) {
+                        filesSinceFloorCheck = 0;
+                        if (!aboveFloor("mid-crawl")) return FileVisitResult.TERMINATE;
                     }
                     if (consecutiveCopyFailures >= MAX_CONSECUTIVE_COPY_FAILURES) {
                         destOk = false;

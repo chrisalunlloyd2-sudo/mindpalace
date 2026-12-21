@@ -1855,6 +1855,115 @@ public final class SimsHardening100 {
             } catch (Exception e) { return false; }
         }));
 
+        cs.add(new Case("backup.freeSpaceFloor", () -> {
+            // Floor (2026-12-20): default 10 GB; skip below it; unknown free space (-1) also skips.
+            long gb = 1024L * 1024 * 1024;
+            long tmpUsable;
+            try {
+                tmpUsable = java.nio.file.Files.getFileStore(
+                    java.nio.file.Path.of(System.getProperty("java.io.tmpdir"))).getUsableSpace();
+            } catch (java.io.IOException e) { return false; }
+            return com.mindpalace.backup.BackupManager.minFreeBytes(null) == 10 * gb
+                && com.mindpalace.backup.BackupManager.minFreeBytes("  ") == 10 * gb
+                && com.mindpalace.backup.BackupManager.minFreeBytes("abc") == 10 * gb
+                && com.mindpalace.backup.BackupManager.minFreeBytes("-3") == 10 * gb
+                && com.mindpalace.backup.BackupManager.minFreeBytes(" 2.5 ") == (long) (2.5 * gb)
+                && !com.mindpalace.backup.BackupManager.hasRoom((long) (8.07 * gb), 10 * gb)  // today's C:
+                && com.mindpalace.backup.BackupManager.hasRoom(10 * gb, 10 * gb)
+                && com.mindpalace.backup.BackupManager.hasRoom(11 * gb, 10 * gb)
+                && !com.mindpalace.backup.BackupManager.hasRoom(-1, 0)
+                && tmpUsable > 0;
+        }));
+
+        cs.add(new Case("spawner.quorumSpawnOffSwitch", () -> {
+            // MINDPALACE_QUORUM_SPAWN / -Dmindpalace.quorum.spawn: unset = on;
+            // 0/false/off/no (any case, padded) = off; property beats env.
+            return QuorumTaskSpawner.spawnEnabled(null, null)
+                && QuorumTaskSpawner.spawnEnabled("1", null)
+                && QuorumTaskSpawner.spawnEnabled("", "  ")
+                && !QuorumTaskSpawner.spawnEnabled("0", null)
+                && !QuorumTaskSpawner.spawnEnabled(" OFF ", null)
+                && !QuorumTaskSpawner.spawnEnabled(null, "false")
+                && !QuorumTaskSpawner.spawnEnabled("1", "no")
+                && QuorumTaskSpawner.spawnEnabled("0", "1");
+        }));
+
+        // ── Dream cycle (Chris, 2026-12-20): local seats, derived facts only, 8 rounds ──
+        cs.add(new Case("dream.switchHourAndOncePerNight", () -> {
+            var D = com.mindpalace.agent.dream.DreamCycle.class;
+            return com.mindpalace.agent.dream.DreamCycle.enabled(null, null)
+                && !com.mindpalace.agent.dream.DreamCycle.enabled("0", null)
+                && !com.mindpalace.agent.dream.DreamCycle.enabled("1", "off")
+                && com.mindpalace.agent.dream.DreamCycle.dreamHour(null) == 2
+                && com.mindpalace.agent.dream.DreamCycle.dreamHour("23") == 23
+                && com.mindpalace.agent.dream.DreamCycle.dreamHour("24") == 2
+                && com.mindpalace.agent.dream.DreamCycle.dreamHour("x") == 2
+                && com.mindpalace.agent.dream.DreamCycle.shouldRun(true, 2, 2, false)
+                && !com.mindpalace.agent.dream.DreamCycle.shouldRun(true, 2, 2, true)   // file exists: once per night
+                && !com.mindpalace.agent.dream.DreamCycle.shouldRun(true, 3, 2, false)
+                && !com.mindpalace.agent.dream.DreamCycle.shouldRun(false, 2, 2, false) && D != null;
+        }));
+        cs.add(new Case("dream.dropRefusesProse", () -> {
+            var p = new com.mindpalace.agent.dream.DreamCycle.Packet();
+            boolean okNum = p.add("commits", "count24h", "12");
+            boolean okIds = p.add("commits", "issues", "#457+#304");
+            boolean okDate = p.add("quorum", "day", "2026-12-20");
+            boolean noProse = !p.add("mail", "subject", "Your card was declined");
+            boolean noQuote = !p.add("commits", "msg", "fix: thing \"quoted\"");
+            boolean noEmpty = !p.add("x", "y", "");
+            String r = p.render();
+            return okNum && okIds && okDate && noProse && noQuote && noEmpty
+                && p.refused() == 3 && p.size() == 3 && !r.contains("declined") && r.contains("commits.issues=#457+#304");
+        }));
+        cs.add(new Case("dream.eightRoundsStageAndHarden", () -> {
+            var DC = com.mindpalace.agent.dream.DreamCycle.class;
+            var p = new com.mindpalace.agent.dream.DreamCycle.Packet();
+            for (String s : java.util.List.of("commits", "spawns", "quorum", "health")) p.add(s, "n", "1");
+            java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+            // Fake seats: idea calls answer by pairing; scorer gives 0.9 / 0.4 / garbage in turn.
+            com.mindpalace.agent.dream.DreamCycle.Seat seat = (model, sys, user) -> {
+                int c = calls.incrementAndGet();
+                if (sys.startsWith("You are a dream-cycle seat")) return "IDEA: check the " + (c % 3) + " lane";
+                return switch (c % 3) { case 0 -> "SCORE: 0.9"; case 1 -> "SCORE: 0.4"; default -> "no idea"; };
+            };
+            var night = com.mindpalace.agent.dream.DreamCycle.run(java.time.LocalDate.of(2026, 12, 20), p,
+                java.util.List.of("seatA", "seatB"), seat,
+                surface -> new com.mindpalace.agent.dream.DreamCycle.Verdict(surface, "probe", "free=3.0GB", false));
+            var rounds = night.rounds();
+            boolean eight = rounds.size() == 8 && rounds.get(7).pairing().startsWith("HARDEN ")
+                && rounds.get(7).status().equals("FAIL") && calls.get() == 14;           // 7 ideas + 7 scores, none for HARDEN
+            boolean rule = rounds.subList(0, 7).stream().allMatch(r ->
+                r.promoted() == (r.score() != null && r.score() >= 0.7)
+                && (r.score() != null || r.status().startsWith("EMBER")));
+            boolean rotates = !rounds.get(0).ideaSeat().equals(rounds.get(0).scoreSeat());
+            String md = com.mindpalace.agent.dream.DreamCycle.renderDream(night);
+            boolean file = md.contains("| 8 | HARDEN ") && md.contains("evidence=free=3.0GB | FAIL")
+                && md.contains("## Staged for tomorrow (" + night.staged().size() + ")")
+                && md.contains("file-only");
+            String gem = com.mindpalace.agent.dream.DreamCycle.renderGem(night);
+            boolean gemOk = night.staged().isEmpty() ? gem == null : gem.contains("Candidate, not promoted");
+            return DC != null && eight && rule && rotates && file && gemOk && !night.staged().isEmpty();
+        }));
+        cs.add(new Case("dream.parsersAndAbstain", () -> {
+            var D = com.mindpalace.agent.dream.DreamCycle.class;
+            boolean idea = "run the backup probe".equals(com.mindpalace.agent.dream.DreamCycle.parseIdea("ok\nIDEA: run the backup probe\nmore"))
+                && com.mindpalace.agent.dream.DreamCycle.parseIdea("nothing") == null
+                && com.mindpalace.agent.dream.DreamCycle.parseIdea(null) == null;
+            boolean score = Double.valueOf(0.75).equals(com.mindpalace.agent.dream.DreamCycle.parseScore("SCORE: 0.75"))
+                && com.mindpalace.agent.dream.DreamCycle.parseScore("SCORE: 7") == null
+                && com.mindpalace.agent.dream.DreamCycle.parseScore("score: 1") == 1.0;
+            // A seat that throws or returns null: every idea round abstains, still 8 rounds, nothing staged.
+            var p = new com.mindpalace.agent.dream.DreamCycle.Packet();
+            p.add("commits", "n", "1"); p.add("spawns", "n", "2");
+            var night = com.mindpalace.agent.dream.DreamCycle.run(java.time.LocalDate.of(2026, 12, 21), p,
+                java.util.List.of("a", "b"), (m, s, u) -> { throw new RuntimeException("ollama down"); },
+                surface -> null);
+            boolean abstain = night.rounds().size() == 8 && night.staged().isEmpty()
+                && night.rounds().subList(0, 7).stream().allMatch(r -> r.status().equals("EMBER (seat abstained)"))
+                && night.harden().evidence().startsWith("probe failed") && !night.harden().pass();
+            return D != null && idea && score && abstain;
+        }));
+
         // ── MP-028 phase 2: live weather file drives SNOW + flakes stay in their volume ──
         cs.add(new Case("weather.liveFileDrivesSnowfall", () -> {
             // (a) pure parse: fresh SNOW accepted; stale / future / garbage / unknown rejected
