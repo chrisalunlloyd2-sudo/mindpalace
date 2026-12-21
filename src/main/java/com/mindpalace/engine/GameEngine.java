@@ -1055,6 +1055,29 @@ public class GameEngine {
         accumulator = 0.0;
     }
 
+    // Agent spawner (Chris 2026-12-20): new brainless players join at runtime, capped.
+    private final com.mindpalace.agent.sims.AgentSpawner agentSpawner =
+        new com.mindpalace.agent.sims.AgentSpawner(2026L);
+    private final boolean agentSpawnerOn = com.mindpalace.agent.sims.AgentSpawner.enabled(
+        System.getenv("MINDPALACE_SPAWNER"), System.getProperty("mindpalace.spawner"));
+
+    /** Game thread only. Skipped in selftest/stress so their agent counts stay fixed. */
+    private void spawnNewPlayers(float dt) {
+        if (!agentSpawnerOn || selfTest || stressRounds > 0 || world == null) return;
+        List<Room> rooms = world.getRooms();
+        com.mindpalace.agent.sims.AgentSpawner.SpawnOrder o = agentSpawner.tick(dt, rooms.size());
+        if (o == null) return;
+        Room room = rooms.get(o.roomIndex());
+        AgentNPC p = new AgentNPC(o.name(), AgentNPC.Role.CRITIC, o.seed(), knowledgeGraph);
+        p.setAvatar(com.mindpalace.avatar.AvatarLibrary.random(o.seed()));
+        if (room.getRoomCenter() != null) p.setPosition(new Vector3f(room.getRoomCenter()).add(0.8f, 1.0f, 0.8f));
+        npcs.add(p);
+        String where = room.getRepoName() != null ? room.getRepoName() : ("room " + o.roomIndex());
+        System.out.println("[Spawner] new player " + o.name() + " in " + where + " ("
+            + agentSpawner.spawned() + "/" + com.mindpalace.agent.sims.AgentSpawner.MAX_SPAWNED + ")");
+        if (agentChat != null) agentChat.addBotEvent("Spawner", "SPAWN", o.name() + " joined in " + where);
+    }
+
     private void spawnNPCs() {
         // Explorer = tool agent (phi3:mini), Critic = critic agent (tinyllama:1.1b)
         AgentNPC explorer = new AgentNPC("Explorer", AgentNPC.Role.EXPLORER, 42L, knowledgeGraph);
@@ -8428,6 +8451,7 @@ public class GameEngine {
      *  → TODO crystals), Explorer crystal pickup. Extracted from update() so
      *  updateAutodrive (the E2E tour) runs the same behaviors live. */
     private void updateNPCs(double dt) {
+        spawnNewPlayers((float) dt);
         for (AgentNPC npc : npcs) {
             npc.update((float) dt, world.getRooms(), world.getHallways());
             // Surface the SLM's reasoning into the chat HUD (coherent thread)

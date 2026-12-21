@@ -15,6 +15,7 @@ GAME_JAVA_FLAGS="-Dprism.order=sw -Dprism.vsync=false -XX:+UseG1GC -XX:MaxGCPaus
 # Same pattern for the dream cycle switch and the backup root (Chris 2026-12-20: backups repointed to
 # C:\mindpalace_backup via the user env var). Aria-GameSelfHeal sources this file, so its relaunches keep them.
 [ -n "${MINDPALACE_DREAM:-}" ] && GAME_JAVA_FLAGS="$GAME_JAVA_FLAGS -Dmindpalace.dream=${MINDPALACE_DREAM}"
+[ -n "${MINDPALACE_SPAWNER:-}" ] && GAME_JAVA_FLAGS="$GAME_JAVA_FLAGS -Dmindpalace.spawner=${MINDPALACE_SPAWNER}"
 [ -n "${MINDPALACE_BACKUP_DIR:-}" ] && GAME_JAVA_FLAGS="$GAME_JAVA_FLAGS -Dmindpalace.backup.dir=$(cygpath -m "$MINDPALACE_BACKUP_DIR" 2>/dev/null || echo "$MINDPALACE_BACKUP_DIR")"
 export GAME_JAVA_FLAGS
 
