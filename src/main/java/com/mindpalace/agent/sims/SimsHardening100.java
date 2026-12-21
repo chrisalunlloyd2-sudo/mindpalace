@@ -1995,6 +1995,86 @@ public final class SimsHardening100 {
             return D != null && idea && score && abstain;
         }));
 
+        cs.add(new Case("dream.lenientParsersFromLiveNight", () -> {
+            // 2026-12-21 first real night: llama3.2:1b replied "quorum.approved_24h = 4" (an echoed fact)
+            // and qwen2.5:0.5b replied a bare "0.7". Echoes stay refused; real near-misses now parse.
+            java.util.function.Function<String, String> I = com.mindpalace.agent.dream.DreamCycle::parseIdea;
+            java.util.function.Function<String, Double> S = com.mindpalace.agent.dream.DreamCycle::parseScore;
+            boolean idea = I.apply("quorum.approved_24h = 4") == null
+                && I.apply("commits.count24h=4\nspawns.failed24h=0") == null
+                && I.apply("Facts:\n- quorum.top_type=system_health_check") == null
+                && "Review the 2 rejected proposals first".equals(I.apply("Review the 2 rejected proposals first"))
+                && "Rerun the ledger probe tonight".equals(I.apply("1. \"Rerun the ledger probe tonight\""))
+                && "Re-evaluate the fix".equals(I.apply("IDEA: Re-evaluate the fix\n\nFacts:\nspawns.failed24h=2"))
+                && I.apply("ok fine") == null;
+            boolean score = Double.valueOf(0.7).equals(S.apply("0.7"))
+                && Double.valueOf(0.7).equals(S.apply("SCORE: 0.7"))
+                && Double.valueOf(0.8).equals(S.apply("score: .8"))
+                && Double.valueOf(0.7).equals(S.apply("I would give it 7/10"))
+                && S.apply("The facts show 1 fix") == null           // prose number never scores
+                && S.apply("SCORE: 17") == null && S.apply("SCORE: 1.5") == null
+                && S.apply("12/10") == null && S.apply("IDEA: try 0.5 more") == null
+                && Double.valueOf(1.0).equals(S.apply("1"));
+            // The live failure, replayed: seats that answer like last night's now stage when scored high.
+            var p = new com.mindpalace.agent.dream.DreamCycle.Packet();
+            p.add("commits", "n", "4"); p.add("quorum", "approved", "4");
+            var night = com.mindpalace.agent.dream.DreamCycle.run(java.time.LocalDate.of(2026, 12, 22), p,
+                java.util.List.of("a", "b"),
+                (m, sys, u) -> sys.contains("score") ? "0.8" : "Review the 4 approved proposals tomorrow",
+                surface -> new com.mindpalace.agent.dream.DreamCycle.Verdict(surface, "c", "e", true));
+            boolean staged = night.staged().size() == 7
+                && night.rounds().get(0).idea().equals("Review the 4 approved proposals tomorrow");
+            return idea && score && staged;
+        }));
+
+        cs.add(new Case("dream.freeformKeptNotDiscarded", () -> {
+            // Chris 2026-12-21: keep what off-format seats build ("a fast food shop" is OK'd); nothing is
+            // discarded for ignoring the format. Off-format rounds get scored anyway and filed verbatim.
+            var p = new com.mindpalace.agent.dream.DreamCycle.Packet();
+            p.add("commits", "n", "4"); p.add("quorum", "approved", "4");
+            String shop = "Welcome to Byte Burger!\nWe open a fast food shop in the lobby: one burger per merged PR.";
+            java.util.concurrent.atomic.AtomicInteger k = new java.util.concurrent.atomic.AtomicInteger();
+            com.mindpalace.agent.dream.DreamCycle.Seat seat = (m, sys, u) -> {
+                if (sys.startsWith("You score")) return u.contains("Byte Burger") ? "Tasty. 9/10" : "SCORE: 0.3";
+                int c = k.incrementAndGet();
+                return c == 1 ? shop : c == 2 ? "quorum.approved_24h = 4" : c == 3 ? null : "IDEA: rerun the ledger probe";
+            };
+            var night = com.mindpalace.agent.dream.DreamCycle.run(java.time.LocalDate.of(2026, 12, 23), p,
+                java.util.List.of("a", "b"), seat,
+                surface -> new com.mindpalace.agent.dream.DreamCycle.Verdict(surface, "c", "e", true));
+            var r = night.rounds();
+            // r1: prose shop parses leniently, scored 0.9 from "9/10" -> staged AND kept verbatim (off-format)
+            boolean shopKept = r.get(0).freeform() && r.get(0).rawIdea().equals(shop) && r.get(0).promoted();
+            // r2: a bare fact echo is not an idea, but it is still scored and kept, never staged
+            boolean echoKept = r.get(1).status().equals("FREEFORM (kept)") && r.get(1).freeform()
+                && r.get(1).score() != null && !r.get(1).promoted() && r.get(1).idea() == null;
+            // r3: no reply at all is the only abstain, and there is nothing to keep
+            boolean abstain = r.get(2).status().equals("EMBER (seat abstained)") && !r.get(2).freeform();
+            // r4+: on-format replies make no freeform file
+            boolean clean = !r.get(3).freeform();
+            String md = com.mindpalace.agent.dream.DreamCycle.renderDream(night);
+            boolean listed = md.contains("## Freeform (kept, 2)") && md.contains("freeform/DREAM-2026-12-23-r1.md")
+                && md.contains("freeform: quorum.approved_24h = 4");
+            java.nio.file.Path tmp = null;
+            try {
+                tmp = java.nio.file.Files.createTempDirectory("mp_dream_ff");
+                com.mindpalace.agent.dream.DreamCycle.publish(tmp, night);
+                java.nio.file.Path f1 = com.mindpalace.agent.dream.DreamCycle.freeformFile(tmp, night.date(), 1);
+                java.nio.file.Path f3 = com.mindpalace.agent.dream.DreamCycle.freeformFile(tmp, night.date(), 3);
+                String body = java.nio.file.Files.readString(f1);
+                boolean files = body.contains("fast food shop in the lobby") && body.contains("Tasty. 9/10")
+                    && java.nio.file.Files.exists(com.mindpalace.agent.dream.DreamCycle.freeformFile(tmp, night.date(), 2))
+                    && !java.nio.file.Files.exists(f3);
+                return shopKept && echoKept && abstain && clean && listed && files;
+            } catch (java.io.IOException e) {
+                return false;
+            } finally {
+                if (tmp != null) try (var w = java.nio.file.Files.walk(tmp)) {
+                    w.sorted(java.util.Comparator.reverseOrder()).forEach(x -> x.toFile().delete());
+                } catch (java.io.IOException ignored) { }
+            }
+        }));
+
         // ── MP-028 phase 2: live weather file drives SNOW + flakes stay in their volume ──
         cs.add(new Case("weather.liveFileDrivesSnowfall", () -> {
             // (a) pure parse: fresh SNOW accepted; stale / future / garbage / unknown rejected
