@@ -439,6 +439,41 @@ public final class SimsHardening100 {
             } catch (Exception e) { return false; }
         }));
 
+        cs.add(new Case("backup.readOnlyBackupCopyIsOverwritten", () -> {
+            // Live 2026-12-22: read-only git objects left read-only backup
+            // copies; REPLACE_EXISTING over them was AccessDenied forever (20
+            // in a row aborted every crawl). A changed read-only source must
+            // overwrite its read-only backup copy, and the source stays read-only.
+            try {
+                java.nio.file.Path d = java.nio.file.Files.createTempDirectory("mp-bakro");
+                java.nio.file.Path src = d.resolve("repo.git").resolve("objects").resolve("ab").resolve("cdef");
+                java.nio.file.Files.createDirectories(src.getParent());
+                java.nio.file.Files.writeString(src, "v1");
+                src.toFile().setReadOnly();
+                com.mindpalace.backup.BackupManager bm =
+                    new com.mindpalace.backup.BackupManager(d.resolve("bk").toString());
+                com.mindpalace.backup.BackupManager.mirrorForTest(bm, src);
+                java.nio.file.Path dest = null;
+                try (var walk = java.nio.file.Files.walk(d.resolve("bk"))) {
+                    for (java.nio.file.Path p : (Iterable<java.nio.file.Path>) walk::iterator)
+                        if (p.getFileName().toString().equals("cdef")) dest = p;
+                }
+                if (dest == null) return false;
+                dest.toFile().setReadOnly(); // force the live shape on every OS
+                src.toFile().setWritable(true);
+                java.nio.file.Files.writeString(src, "v2-changed");
+                java.nio.file.Files.setLastModifiedTime(src,
+                    java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() + 5000));
+                src.toFile().setReadOnly();
+                com.mindpalace.backup.BackupManager.mirrorForTest(bm, src);
+                boolean updated = java.nio.file.Files.readString(dest).equals("v2-changed");
+                boolean srcStillRO = !src.toFile().canWrite();
+                boolean twoCopies = bm.getFilesBackedUp() == 2;
+                src.toFile().setWritable(true); dest.toFile().setWritable(true);
+                return updated && srcStillRO && twoCopies;
+            } catch (Exception e) { return false; }
+        }));
+
         cs.add(new Case("backup.foreignTelemetryDbKeepsDbAndSidecarsPaired", () -> {
             // #433 (#436 FINDING-V): a FOREIGN telemetry.db (different dir,
             // live telemetry registered elsewhere) rides the PLAIN pair path —

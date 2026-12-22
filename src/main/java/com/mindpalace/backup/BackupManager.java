@@ -294,6 +294,7 @@ public class BackupManager {
             Path rel = relativize(src);
             Path dest = backupRoot.resolve(rel);
             Files.createDirectories(dest.getParent());
+            clearReadOnly(dest); // read-only backup copy (e.g. git objects) would refuse REPLACE_EXISTING
             Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING);
 
             contentHash.put(src.toString(), hash);
@@ -306,6 +307,25 @@ public class BackupManager {
             backupErrors++;
             if (backupErrors <= 5) System.err.println("[Backup] mirror failed: " + src + ": " + e.getMessage());
         }
+    }
+
+    /** Read-only sources (git objects under a bare {@code *.git} dir are the
+     *  live case) hand their DOS read-only bit to the backup copy on Windows.
+     *  The next {@code Files.copy(REPLACE_EXISTING)} over that copy is then
+     *  AccessDenied every time; 20 in a row aborted every crawl and flagged the
+     *  destination "unusable" (live 2026-12-21/22: 191 aborts). Clears the bit on
+     *  OUR backup copy only, never on the source. No-op when dest is absent. */
+    static void clearReadOnly(Path dest) {
+        if (!Files.exists(dest, LinkOption.NOFOLLOW_LINKS)) return;
+        try {
+            java.nio.file.attribute.DosFileAttributeView v =
+                Files.getFileAttributeView(dest, java.nio.file.attribute.DosFileAttributeView.class);
+            if (v != null) {
+                if (v.readAttributes().isReadOnly()) v.setReadOnly(false);
+                return;
+            }
+        } catch (IOException | UnsupportedOperationException ignored) { /* fall through */ }
+        if (!Files.isWritable(dest)) dest.toFile().setWritable(true, true);
     }
 
     /** #433 helper: the plain path under a different name (pair-copy calls). */
