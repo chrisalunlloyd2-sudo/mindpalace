@@ -235,7 +235,7 @@ never re-derive the invariants. Bind, never Funnel; no cloud inference.
 
 - [x] Automated checkpoint releases — SHIPPED: scripts/release_phase.sh bumps pom.xml version + stamps INSTALLER.md on phase completion (step 90, H33a)
 - [x] CI/CD for builds, test suite, performance benchmarks — SHIPPED: same .github/workflows/ci.yml as Phase 11 (duplicate line, ticked to match)
-- [ ] Asset pipeline documentation
+- [x] Asset pipeline documentation — SHIPPED: docs/ASSET_PIPELINE.md (#369)
 
 ---
 
