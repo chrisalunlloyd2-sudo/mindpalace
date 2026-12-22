@@ -150,10 +150,10 @@ phase (v1.1.0-beta1 is live).
 - [ ] All other nodes/agents/services live here as places
 
 ### 5.3 Economy
-- [ ] Real DePIN wallets, blackboard TODOs, massive TOC tree (fog-of-war driven)
-- [ ] Models get jobs + money, spend to earn more
-- [ ] Player inventory, skills, programming languages, deployment types
-- [ ] Skill = success (more success → more skill)
+- [x] Real DePIN wallets, blackboard TODOs, massive TOC tree (#455) — `economy/Blackboard.java` (job board; topic is the TOC-tree key), `economy/Wallet.java`/`DePIN.java`, walkable TOC tree in `world/OutsideWorld.java` (`tocTreePos`, `renderTocTree`). Note: claim eligibility is gated by skill tier (`difficulty <= tier`), not literal hex fog-of-war.
+- [x] Models get jobs + money, spend to earn more (#455) — `AgentManager.runDePINWork()` claims/completes a Blackboard job per cycle and pays credits; compute tax debits wallets (`DePIN.computeTaxCost`, #130); idle skill decay before eligibility (#131).
+- [ ] Player inventory, skills, programming languages, deployment types — deferred as wishlist (#360, closed not-planned 2026-12-19)
+- [ ] Skill = success (more success → more skill) — deferred as wishlist (#360)
 
 ---
 
