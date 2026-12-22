@@ -46,12 +46,19 @@ TITLE5 = "1.1.0-beta1 ext5 ({since} .. {{head_date}}) — deterministic git-log 
     since=SINCE5
 )
 
+MARKER6 = "<!-- extend_changelog:v1.1.0-beta1-ext6 -->"
+SINCE6 = "2026-12-19"   # day after ext5 head 1e348a8 (2026-12-18); sweep 2026-12-22
+TITLE6 = "1.1.0-beta1 ext6 ({since} .. {{head_date}}) — deterministic git-log extension (issue #457)".format(
+    since=SINCE6
+)
+
 WINDOWS = [
     {"marker": MARKER1, "since": SINCE1, "title": TITLE1},
     {"marker": MARKER2, "since": SINCE2, "title": TITLE2},
     {"marker": MARKER3, "since": SINCE3, "title": TITLE3},
     {"marker": MARKER4, "since": SINCE4, "title": TITLE4},
     {"marker": MARKER5, "since": SINCE5, "title": TITLE5},
+    {"marker": MARKER6, "since": SINCE6, "title": TITLE6},
 ]
 
 # A bullet needs one of these prefixes; pure bookkeeping (docs sync, task
