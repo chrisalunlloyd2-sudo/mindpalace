@@ -87,6 +87,18 @@ system — the world is running right now, most hours of most days.
    comment on the oldest stale item instead. Below that, file at most 3 per
    run. Report the counts in every run summary, even when 0 were filed.
 
+## Decision policy (Architect directive 2026-12-09, #473)
+Small decisions don't wait for the Architect.
+1. **Hermes picks and proceeds** on naming, placement, colours, which prop,
+   which default, which library among equals. Write the pick in one line in
+   the commit or issue and keep moving. No `needs-architect-review` for these.
+2. **Still escalate** (label `needs-architect-review`) only for:
+   trust-boundary/security changes (private repo access, outbound contact,
+   credentials, public ports), deleting working paths, anything touching the
+   live-game restart rule (8), and spend/quota commitments.
+3. **A pick is never blocked for being "arbitrary."** Reversible choices are
+   made and noted; irreversible ones escalate.
+
 ## Build & verify
 ```
 mvn clean compile              # compile check
