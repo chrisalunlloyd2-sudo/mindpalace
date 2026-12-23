@@ -48,8 +48,8 @@ rights. Numbering matches plan
 ## Current state (verified 2026-11-19)
 
 - Tailscale installed and logged in on this machine
-  (`desktop-46k80qd` = `100.77.137.74`); hub node `viper-main`
-  (`100.126.6.101`) online — the plan's 2026-09-30 "not installed" finding
+  (`node-desktop` = `100.64.0.x`); hub node `node-hub`
+  (`100.64.0.y`) online — the plan's 2026-09-30 "not installed" finding
   is resolved.
 - Shipped code: the reusable foundation above (selftest check
   `tailscale foundation`), the ContextBroadcaster (tailnet-bound,
