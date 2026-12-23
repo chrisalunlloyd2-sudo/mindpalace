@@ -159,7 +159,9 @@ prove the full pipeline is green without shipping, then `--cut` to publish.
     `Complexity`, `ProposalRotator`, `QuorumProposalSource`,
     `QuorumTaskSpawner`, `VoteQualityLedger`, `SimsHardening100`
     (100-case parity gate, runs in selftest as one aggregate check),
-    `AdapterRegistry` (#71 — voted LoRA weight-set election).
+    `AdapterRegistry` (#71 — voted LoRA weight-set election),
+    `AgentSpawner` (runtime new-player spawn gate, 1/90s cap 3; ticked in `GameEngine`, parity-covered in `SimsHardening100`).
+  - **agent/dream/** — nightly local dream cycle on the game's own SLM seats (not Hermes, not cloud): `DreamCycle` (derived-facts-only idea/score rounds, writes `reports/dream/DREAM-<date>.md` + freeform fallback + gem candidates), `DreamRunner` (read-only collectors + hardening probes, fires once per night at dream hour). Scheduled from `AgentManager` (10-min tick, off in selftest); disabled via `MINDPALACE_DREAM=0` / `-Dmindpalace.dream=0`.
   - **agent/sprites/** — `SpriteProposalService`.
   - **agent/team/** — agent teams on the rotating LoRA: `Team`, `Member`,
     `Arena` (teams compete on approved proposals), `Board`, `Scoreboard`,
