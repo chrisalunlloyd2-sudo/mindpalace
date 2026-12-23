@@ -98,7 +98,7 @@ for a in json.load(sys.stdin): print("  adapter %d %s" % (a["id"], a["path"].rep
   stop)
     PID="$(lane_pid)"
     [ -n "$PID" ] || { echo "lane: not running"; exit 0; }
-    taskkill //PID "$PID" //F > /dev/null 2>&1 && echo "lane: stopped (pid $PID)" || { echo "lane: could not stop pid $PID"; exit 1; }
+    taskkill /F /PID "$PID" > /dev/null 2>&1 && echo "lane: stopped (pid $PID)" || { echo "lane: could not stop pid $PID"; exit 1; }
     ;;
   *) echo "usage: lane.sh run|start|status|probe|stop"; exit 2 ;;
 esac
