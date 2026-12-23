@@ -35,7 +35,7 @@ public final class MagicDns {
     /**
      * Valid untagged MagicDNS hostname — one or more valid labels joined by
      * dots, no trailing dot, 253 chars max. Accepts both bare hosts
-     * ({@code muse}) and FQDNs ({@code muse.tail703209.ts.net}) so callers can
+     * ({@code node-a}) and FQDNs ({@code node-a.example-tailnet.ts.net}) so callers can
      * pass whatever a peer sent.
      */
     public static boolean isValidHostname(String host) {
@@ -49,14 +49,14 @@ public final class MagicDns {
         return true;
     }
 
-    /** Suffix-only form check: {@code tail703209.ts.net} or {@code ts.net}. */
+    /** Suffix-only form check: {@code example-tailnet.ts.net} or {@code ts.net}. */
     public static boolean isValidSuffix(String suffix) {
         return isValidHostname(suffix) && suffix != null && suffix.contains(".");
     }
 
     /**
-     * Bare host part of a MagicDNS name: {@code muse.tail703209.ts.net} to
-     * {@code muse}; {@code muse} stays {@code muse}. Trailing dot tolerated.
+     * Bare host part of a MagicDNS name: {@code node-a.example-tailnet.ts.net} to
+     * {@code node-a}; {@code node-a} stays {@code node-a}. Trailing dot tolerated.
      */
     public static String hostPart(String name) {
         if (name == null || name.isBlank()) return "";
@@ -68,8 +68,8 @@ public final class MagicDns {
     }
 
     /**
-     * Full FQDN for a host on this tailnet: {@code muse} + suffix gives
-     * {@code muse.tail703209.ts.net}. Pass-through when already qualified.
+     * Full FQDN for a host on this tailnet: {@code node-a} + suffix gives
+     * {@code node-a.example-tailnet.ts.net}. Pass-through when already qualified.
      */
     public static String fqdn(String host, String suffix) {
         if (host == null || host.isBlank()) return "";

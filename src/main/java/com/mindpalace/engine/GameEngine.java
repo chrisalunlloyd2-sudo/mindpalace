@@ -4975,16 +4975,16 @@ public class GameEngine {
                 && !TailnetRoles.isAuthorized(nobody);
 
             // --- MagicDNS naming + identity parsing
-            boolean magicOk = MagicDns.isValidLabel("muse")
-                && MagicDns.isValidHostname("muse.tail703209.ts.net")
+            boolean magicOk = MagicDns.isValidLabel("node-a")
+                && MagicDns.isValidHostname("node-a.example-tailnet.ts.net")
                 && !MagicDns.isValidHostname("-bad-.host")
                 && !MagicDns.isValidHostname(null)
-                && MagicDns.fqdn("Muse", "tail703209.ts.net")
-                    .equals("muse.tail703209.ts.net")
-                && MagicDns.hostPart("Muse.Tail703209.ts.net.").equals("muse");
+                && MagicDns.fqdn("Node-A", "example-tailnet.ts.net")
+                    .equals("node-a.example-tailnet.ts.net")
+                && MagicDns.hostPart("Node-A.Example-Tailnet.ts.net.").equals("node-a");
             TailnetIdentity parsed = WhoIsResolver.parseWhoIs(
                 "{\"UserProfile\":{\"LoginName\":\"arch@example.test\"},"
-                    + "\"Node\":{\"Name\":\"arch-box.tail703209.ts.net.\","
+                    + "\"Node\":{\"Name\":\"arch-box.example-tailnet.ts.net.\","
                     + "\"Tags\":[\"tag:architect\"]}}");
             boolean whoIsOk = parsed.login().equals("arch@example.test")
                 && parsed.deviceName().equals("arch-box")
