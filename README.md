@@ -1,5 +1,11 @@
 # MindPalace — 3D GitHub Repository Explorer
 
+[![Licence](https://img.shields.io/github/license/chrisalunlloyd2-sudo/mindpalace)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/chrisalunlloyd2-sudo/mindpalace)](https://github.com/chrisalunlloyd2-sudo/mindpalace/releases)
+[![Stars](https://img.shields.io/github/stars/chrisalunlloyd2-sudo/mindpalace)](https://github.com/chrisalunlloyd2-sudo/mindpalace/stargazers)
+[![Last commit](https://img.shields.io/github/last-commit/chrisalunlloyd2-sudo/mindpalace)](https://github.com/chrisalunlloyd2-sudo/mindpalace/commits)
+![Java](https://img.shields.io/badge/Java-LWJGL%203-orange)
+
 > A Doom-style first-person walkthrough of your code universe, where every door
 > is a GitHub repo, every book is a file, and two small language models live
 > inside the walls — reading, gossiping, and mining your code while you walk.
@@ -14,7 +20,7 @@
 ![A tour of the palace — 11 real E2E waypoints](docs/screenshots/mindpalace_tour.gif)
 
 > **Just visiting?** Watch it run itself: `java -jar mindpalace-live.jar --demo` — a full palace, no GitHub account, no setup.
-> Want in? **[How to help](#how-to-help)** — 5 paths, 15 minutes to a merged PR ([FIRST_PR.md](FIRST_PR.md) walks one end to end).
+> Want in? **[How to help](#how-to-help-5-minutes-to-first-contribution)** — 5 paths, 15 minutes to a merged PR ([FIRST_PR.md](FIRST_PR.md) walks one end to end).
 
 MindPalace turns your GitHub account into a grand, explorable palace. Walk a
 warm, fog-lit hallway where each door opens into a room built from a real
@@ -44,8 +50,10 @@ pull into the editor.
 13. [Project Structure](#project-structure)
 14. [Tech Stack](#tech-stack)
 15. [FAQ](#faq)
-16. [Roadmap](#roadmap)
-17. [How to help](#how-to-help)
+16. [How to help](#how-to-help-5-minutes-to-first-contribution)
+17. [Community](#community)
+18. [Documentation](#documentation)
+19. [Roadmap](#roadmap)
 
 ---
 
@@ -83,7 +91,7 @@ editor with a keystroke. The databases grow massive — that's the point.
 - **Glowing neon door frames** — pulsing trim + halo around each doorway
 - **Teleporter pads** (pulsing cyan portals) between floors — replaced stairs
 - **Bloom post-processing** — bright-pass + blur + composite, live-tunable; per-district presets and a one-hit **bloom showcase** preset (F9 / ESC→Video: intensity 1.4, threshold 0.5 + gold HUD readout) so the effect is never invisible again
-  intensity (0.0–2.0) and threshold from the Video menu
+  (intensity 0.0–2.0 and threshold, tuned from the Video menu)
 - **Room personality** — each room tints its walls/floor/ceiling by dominant
   language (Java green, Python blue, Rust rust-orange, Ruby pink, Go cyan,
   C++ red); 113/137 rooms get a distinct accent
@@ -501,7 +509,7 @@ The next layer of depth is play, not just exploration.
   remote control are in progress.
 
 None of this requires a paid service. Contributions welcome. See
-[How to help](#how-to-help).
+[How to help](#how-to-help-5-minutes-to-first-contribution).
 
 ---
 
