@@ -28,7 +28,7 @@
 - 92e sweep fix batch (7 families A–G): WB courtyard fountain = hex plinth + cyan hex water ring + white center pillar + upper tier ~:560; B hex caps `hr*1.02` + 0.60 skirts; C fountain trim 0.10 + moon halo wallX∓0.145; E teleport menu labels 0.06f, swatches 0.055, title 0.09f tint (0.2,1.0,0.9); F poster proud 0.01 (no z-fight); G gist-wall neon sign text 3 lines ON board GE:2321 wallX−0.215
 - E2E waypoint 11 (nash_fountain case 11) re-aimed ×2 → FINAL camera (6, −18) yaw −90, east of fountain, dead-ahead 6 m (first try z=−10/yaw0 sat 2 m outside the courtyard walls → flat-brown frame)
 - Gate: mvn package EXIT=0 ×4 · jar-swap cmp SWAP_OK · live relaunch MP_COUNT=2 · e2e tour fix6c 21/21 TOUR_EXIT=0
-- Pixel proof: docs/screenshots/fix6c/ 11 shots (fountain, teleport menu, poster wall, 3-line sign, sky, water) — commit adds -f (gitignored dir)
+- Pixel proof: docs/archive/fix6c/ 11 shots (fountain, teleport menu, poster wall, 3-line sign, sky, water) — commit adds -f (gitignored dir)
 - Known follow-up: teleport menu has no dim backdrop → list overlaps the white wall behind it; queued for next sweep
 - Evidence addendum: --selftest on the shipped jar (build #4 = commit 69a0915 bits) → 64 passed / 0 failed; hermes-verify-step92 ad-hoc harness 10/10 (marker + camera-form + gate; cleaned post-run). AD-HOC, NOT suite green.
 
@@ -48,7 +48,7 @@
 - Iteration ladder (each gate = mvn BUILD + selftest 64/0 + tour 21/21 + VERIFY-PASS; verdicts same-turn): r7 white KILLED (0.38% = HUD) but 6/10 subtle → v4b amplitude boost r8: milky 4/10 REJECT own-vision → v4c narrow hot core r9: 13.88% pale ice-field REJECT — root cause: viewer-independent core lights NEAR camera cells at 200+px apiece; moon streaks live on FAR water → v4d: core windowed by viewer distance (fade 6→15 m, near field dark navy) + HARD post-dim tinted ceiling (rC≤0.76, gC≤0.86, bC≤0.92 cyan-ordered — no transform can clamp a vertex to achromatic white; structural white-killer) → r10: white-free 0.37%, streak a thread 6/10 → v4e: core amplitude 0.24/0.30/0.36→0.40/0.52/0.62 (into ceiling, width 0.090→0.070 ≈ 3.4 m half-width) → **r11 SHIP: white-free (0.46% = HUD), streak reads as genuine moon column mid-lake→horizon with pale-cyan crest sparkle inside, near field + flanks dark navy, 7/10 spectacular — ACCEPT**
 - Perf: 21_water 37.1 fps worst 56.2 ms (budget ≥30; v3 was 40.9/92.8) — per-cell moon-path math absorbed; 19_gist_wall read 28.4 fps this tour (text waypoint, live-game CPU contention, unrelated to water — observation, not water regression)
 - v4 harness: hermes-verify-step94-v4.py AD-HOC 15/15 at v4e bits (anti-white signatures, night-dim ordering, regression guards vs v4b/r9, e2e 4-stage intact, fountain untouched); AD-HOC, NOT suite green
-- Pixel proof: docs/screenshots/step94-v4/r11_water_v4e.png (git add -f; r7-r11 sets under target/e2e-shots-r*, uncommitted by design)
+- Pixel proof: docs/archive/step94-v4/r11_water_v4e.png (git add -f; r7-r11 sets under target/e2e-shots-r*, uncommitted by design)
 - Live: one-tree jar swap → mindpalace-live.jar + relaunch (below)
 
 ## 2026-10-12 Step 94v5 SHIPPED (bloom white-kill: night water lum budget 0.58 below bright-pass knee · orbit catch harness · post-fix pixel proof)
