@@ -2171,6 +2171,40 @@ public final class SimsHardening100 {
             }
         }));
 
+        cs.add(new Case("world.houseFurnishClearAndDeterministic", () -> {
+            // #465: every town house must be furnished (no empty shell), every
+            // furniture box inside the footprint and clear of the -Z door lane,
+            // and the contract deterministic for a house index.
+            try {
+                var HK = com.mindpalace.world.OutsideWorld.class;
+                float w = 5f, d = 4f;
+                boolean clear = true, deterministic = true, hasAllKinds = true;
+                for (int h = 0; h < 12; h++) {
+                    float[][] f = com.mindpalace.world.OutsideWorld.houseFurniture(h, w, d);
+                    if (!com.mindpalace.world.OutsideWorld.houseFurnitureClear(h, w, d)) clear = false;
+                    float[] kinds = new float[8];
+                    for (float[] row : f) kinds[(int) row[5]]++;
+                    // bed, table, 2 chairs, rug, shelf, 3 books, prop, nightlight
+                    if (kinds[0] < 1 || kinds[1] < 1 || kinds[2] < 2 || kinds[3] < 1
+                        || kinds[4] < 1 || kinds[5] < 3 || kinds[6] < 1 || kinds[7] < 1) hasAllKinds = false;
+                    if (f.length != 11) hasAllKinds = false;
+                    // determinism: same h -> identical rows
+                    float[][] g = com.mindpalace.world.OutsideWorld.houseFurniture(h, w, d);
+                    if (g.length != f.length) deterministic = false;
+                    else for (int i = 0; i < f.length && deterministic; i++)
+                        if (!java.util.Arrays.equals(f[i], g[i])) deterministic = false;
+                }
+                boolean props = com.mindpalace.world.OutsideWorld.housePropName(0).equals("sandwich")
+                    && com.mindpalace.world.OutsideWorld.housePropName(1).equals("lamp")
+                    && com.mindpalace.world.OutsideWorld.housePropName(2).equals("cat statue")
+                    && com.mindpalace.world.OutsideWorld.housePropName(3).equals("car model")
+                    && com.mindpalace.world.OutsideWorld.housePropName(4).equals("plant")
+                    && com.mindpalace.world.OutsideWorld.housePropName(5).equals("radio")
+                    && com.mindpalace.world.OutsideWorld.housePropName(6).equals("sandwich");
+                return HK != null && clear && deterministic && hasAllKinds && props;
+            } catch (Exception e) { return false; }
+        }));
+
         return cs;
     }
 }
