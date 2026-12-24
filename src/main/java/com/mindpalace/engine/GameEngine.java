@@ -1449,6 +1449,13 @@ public class GameEngine {
         }
     }
 
+    /** #464: does the ambient animation clock advance in this state? Every state that
+     *  renders the world does; SPLASH (and the dressing room, which returns earlier in
+     *  update() and draws its own scene) do not. */
+    public static boolean ambientClockRuns(GameState s) {
+        return s != null && s != GameState.SPLASH;
+    }
+
     private void update(double dt) {
         input.update(dt);
 
@@ -1795,8 +1802,12 @@ public class GameEngine {
             System.out.println("[2D-TEXT] " + (twoDTextMode ? "ON" : "OFF"));
         }
 
+        // #464: the ambient clock (lake waves, teleporter pulses, neon, constellations)
+        // runs in every state that draws the world — not only PLAYING — so water never
+        // reads as frozen behind the ESC menu, the book view or settings.
+        if (world != null && ambientClockRuns(state)) world.tick((float) dt);
+
         if (state == GameState.PLAYING) {
-            world.tick((float) dt);
             // Freeze the player while the teleporter picker is open — otherwise
             // Enter would trigger BOTH teleport and door interaction, and the
             // player could keep walking off the pad.

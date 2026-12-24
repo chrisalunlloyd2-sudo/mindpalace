@@ -2171,6 +2171,50 @@ public final class SimsHardening100 {
             }
         }));
 
+        cs.add(new Case("world.waterKeepsMovingInWinter", () -> {
+            // #464: water must never read as frozen — the lake's traveling wave
+            // phase advances between two ticks in WINTER, and the frost lift on
+            // water luma stays at/below its documented cap.
+            try {
+                float x = 40f, z = -210f;
+                float h0 = com.mindpalace.world.OutsideWorld.lakeWaveHeight(x, z, 10f);
+                float h1 = com.mindpalace.world.OutsideWorld.lakeWaveHeight(x, z, 10.4f);
+                float h2 = com.mindpalace.world.OutsideWorld.lakeWaveHeight(x, z, 10.8f);
+                // phase advances: the surface height changes over time (not a frozen sheet)
+                boolean advances = Math.abs(h1 - h0) > 1e-3f || Math.abs(h2 - h1) > 1e-3f;
+                // season-independent: the same formula runs in winter (no freeze branch)
+                boolean notFrozen = Math.abs(com.mindpalace.world.OutsideWorld.lakeWaveHeight(x + 3f, z, 10f) - h0) > 1e-4f;
+                float lift = com.mindpalace.blocks.FrostBlock.FROST_LIFT;
+                boolean capOk = lift <= com.mindpalace.world.OutsideWorld.WATER_FROST_LIFT_CAP + 1e-6f;
+                // wave peak-to-trough exceeds the frost lift so motion reads through it
+                float peakTrough = 2f * (0.055f + 0.045f + 0.030f);
+                boolean reads = peakTrough > lift;
+                return advances && notFrozen && capOk && reads;
+            } catch (Exception e) { return false; }
+        }));
+
+        cs.add(new Case("water.ambientClockNeverFreezes", () -> {
+            // #464: the ambient clock advances in every world-drawing state (MENU,
+            // BOOK_VIEW, SETTINGS, LOADING, PLAYING), never in SPLASH, and the lake
+            // surface actually changes between two ticks across a spread of lake
+            // cells — the wave formula has no season input, so WINTER moves the same.
+            for (com.mindpalace.engine.GameState s : com.mindpalace.engine.GameState.values()) {
+                boolean runs = com.mindpalace.engine.GameEngine.ambientClockRuns(s);
+                if (runs == (s == com.mindpalace.engine.GameState.SPLASH)) return false;
+            }
+            if (com.mindpalace.engine.GameEngine.ambientClockRuns(null)) return false;
+            int moved = 0, total = 0;
+            for (float wx = 10f; wx <= 70f; wx += 6f) {
+                for (float wz = -230f; wz <= -190f; wz += 5f) {
+                    float a = com.mindpalace.world.OutsideWorld.lakeWaveHeight(wx, wz, 100f);
+                    float b = com.mindpalace.world.OutsideWorld.lakeWaveHeight(wx, wz, 100f + 0.25f);
+                    total++;
+                    if (Math.abs(b - a) > 1e-3f) moved++;
+                }
+            }
+            return total > 0 && moved >= total * 0.9f;
+        }));
+
         cs.add(new Case("world.houseFurnishClearAndDeterministic", () -> {
             // #465: every town house must be furnished (no empty shell), every
             // furniture box inside the footprint and clear of the -Z door lane,

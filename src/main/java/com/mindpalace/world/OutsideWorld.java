@@ -493,6 +493,21 @@ public class OutsideWorld {
 
     // ── Lake ─────────────────────────────────────────────────────────────────
 
+    // ── Water (#464) — the lake's traveling wave is a pure function of (x,z,t) ──
+    /** Pure traveling-wave height for a lake cell at (x,z) at time t (metres).
+     *  #464: water must NEVER read as frozen — this phase advances every frame
+     *  in every season; the winter hardening gate asserts it. */
+    public static float lakeWaveHeight(float x, float z, float time) {
+        return 0.055f * (float) Math.cos(x * 0.22f + time * 1.6f)
+             + 0.045f * (float) Math.cos(z * 0.30f - time * 1.2f)
+             + 0.030f * (float) Math.sin((x + z) * 0.22f + time * 0.8f);
+    }
+
+    /** #464 documented cap: FrostBlock's luma lift on the water must stay at or
+     *  below this (FrostBlock.FROST_LIFT = 0.040), and the wave's peak-to-trough
+     *  must exceed the lift so the motion still reads through the frost. */
+    public static final float WATER_FROST_LIFT_CAP = 0.040f;
+
     private void renderLake(Renderer r, float floorY, float time) {
         // STEP 95v8: the lake's night-purple look was calibrated in v7 under
         // the HOME light with its own draw-level night math (albedo drop,
@@ -533,9 +548,7 @@ public class OutsideWorld {
                 // traveling wave family. STEP 94v3: medium swell ±0.14 — the
                 // v2 ±0.20 exposed glowing side walls as green seams between
                 // cells at grazing night light.
-                float h = 0.055f * (float) Math.cos(wx * 0.22f + time * 1.6f)
-                        + 0.045f * (float) Math.cos(wz * 0.30f - time * 1.2f)
-                        + 0.030f * (float) Math.sin((wx + wz) * 0.22f + time * 0.8f);
+                float h = lakeWaveHeight(wx, wz, time);
                 // Shallow-water damping: the swell tapers to 15% over the
                 // outer quarter of the lake — rim cells stay near waterline
                 // level (no wave walls against the sand berm; real
