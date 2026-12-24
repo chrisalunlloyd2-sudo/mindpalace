@@ -57,6 +57,21 @@ if [ -z "${FAILED[*]:-}" ] || [ "$BUILD" = 0 ]; then
   step "hardening-cases" "$JAVA" -Xmx256m -cp "$CP" com.mindpalace.agent.sims.SimsHardening100
 fi
 
+# 4b. the python test suite (scripts/test_*.py): pytest, deterministic, no network
+#     (added 2026-12-23: 100 tests existed but the gate never ran them — two
+#     failures [card_hygiene UTC-date flake, commit-watch Windows mode bits]
+#     sat unnoticed for weeks). Interpreter with pytest wins, else FAIL loudly.
+PYTEST=""
+for p in python python3; do
+  command -v "$p" >/dev/null 2>&1 && "$p" -m pytest --version >/dev/null 2>&1 && { PYTEST="$p"; break; }
+done
+if [ -n "$PYTEST" ]; then
+  step "py-tests" "$PYTEST" -m pytest -q scripts/test_card_hygiene.py scripts/test_check_model_pins.py scripts/test_check_ollama_capacity.py scripts/test_claude_commit_watch.py scripts/test_outbound_gate.py scripts/test_extend_changelog.py
+else
+  say "FAIL py-tests (no interpreter with pytest found — install pytest)"
+  FAILED+=("py-tests")
+fi
+
 # 5. (--full) the demo selftest, same assertions as the Actions job
 if [ "$FULL" = 1 ]; then
   FREE_MB="$(python3 -c 'import psutil;print(int(psutil.virtual_memory().available/1048576))' 2>/dev/null || echo 0)"

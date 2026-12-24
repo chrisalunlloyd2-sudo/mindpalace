@@ -14,6 +14,7 @@ Covers the behaviours the bots depend on:
 Zero network: the GitHub API is faked in-process.
 """
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -379,11 +380,20 @@ class ClaudeCommitWatchTests(unittest.TestCase):
         self.assertEqual(first_count, second_count)
 
     def test_redaction_key_file_is_not_world_readable(self):
-        ccw.load_redaction_key(self.memory)
+        key = ccw.load_redaction_key(self.memory)
         path = self.memory / ".redaction_key"
         self.assertTrue(path.is_file())
-        mode = path.stat().st_mode & 0o777
-        self.assertEqual(0o600, mode)
+        # contract: 32 random bytes, stable across loads (pseudonym stability)
+        self.assertEqual(32, len(key))
+        self.assertEqual(key, ccw.load_redaction_key(self.memory))
+        if os.name != "nt":
+            self.assertEqual(0o600, path.stat().st_mode & 0o777)
+        else:
+            # Windows has no POSIX mode bits (os.chmod only toggles the
+            # read-only attribute; a 0600 request reads back 0o666), so the
+            # gate on Windows is that the code still REQUESTS 0600.
+            import inspect
+            self.assertIn("0o600", inspect.getsource(ccw.load_redaction_key))
 
     # ── pull requests: where the agent work actually lives ──────────────
     def test_pr_commit_is_harvested_even_when_not_on_default_branch(self):

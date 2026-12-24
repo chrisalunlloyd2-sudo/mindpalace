@@ -96,7 +96,11 @@ class CardHygieneTests(unittest.TestCase):
 
         self.assertEqual(0, result)
         self.assertEqual('{"retained": true}\n', cleanup_report.read_text(encoding="utf-8"))
-        self.assertTrue((reports / f"card-hygiene-{datetime.now().date().isoformat()}.json").exists())
+        # card_hygiene stamps report['date'] in UTC, not local time — mirror the
+        # tool's clock so this does not flake in any local evening (PST 16:00+
+        # is already tomorrow in UTC, the case that broke it 2026-12-23).
+        report_date = datetime.now(timezone.utc).date().isoformat()
+        self.assertTrue((reports / f"card-hygiene-{report_date}.json").exists())
 
 
 if __name__ == "__main__":
