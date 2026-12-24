@@ -108,15 +108,20 @@ rc_report() {
 stage() {
     local label="$1" src="$2" dst="$3"; shift 3
     local t0=$(date +%s)
+    local rlog="$SRC_HOME/cron_logs/usb_backup_robo.log"
     log "$label: robocopy → $dst"
     MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" "$ROBO" \
         "$(cygpath -w "$src")" "$(cygpath -w "$dst")" \
-        /S /XO /NFL /NDL /NJH /R:0 /W:0 "$@" >/dev/null 2>&1
+        /S /XO /NFL /NDL /NJH /NP /R:0 /W:0 "$@" >"$rlog" 2>&1
     local rc=$?
     local t1=$(date +%s)
     log "$label: $(rc_report $rc) in $((t1-t0))s"
     if [ "$rc" -ge 8 ]; then
         FAILED=1   # record real robocopy failure; don't abort (best effort), honest summary at the end
+        # keep the failure list: ERROR lines carry the paths (was a bare rc before, no names)
+        local nerr; nerr=$(grep -ac "ERROR" "$rlog" 2>/dev/null || true)
+        log "$label: robocopy ERROR lines=$nerr (saved $rlog); first:"
+        grep -a "ERROR" "$rlog" 2>/dev/null | head -3 | while IFS= read -r l; do log "  $l"; done
     fi
 }
 
