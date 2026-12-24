@@ -194,4 +194,8 @@ if [ "$FAILED" -ne 0 ]; then
     exit 1
 fi
 
+# Success stamp on the stick (date + restore-test line) — deterministic record;
+# monitor_mindpalace.py alerts when this is missing or older than 48 h.
+printf 'backup completed %s\nrestore-test: %s\n' "$(date '+%F_%H%M%S')" "${RT_LINE:-}" > "$USB/LAST_BACKUP.txt"
+
 log "USB backup complete"
