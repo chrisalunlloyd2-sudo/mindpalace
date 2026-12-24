@@ -162,6 +162,26 @@ for pair in "databases" "cron_logs" "Desktop"; do
         /XF "*.db-wal" "*.db-shm" "*.tmp"
 done
 
+# 5. Deterministic restore test (#456): prove the mirror is readable AND
+#    restorable — critical files present, sqlite headers/quick_check, chunk
+#    hashes, and 5 sample files actually copied back off the stick + sha256.
+RT_PY="$AIG_SRC/repos/mindpalace/scripts/usb_restore_test.py"
+PY=""
+for p in python python3 py; do
+    command -v "$p" >/dev/null 2>&1 && "$p" -c 'import sqlite3' 2>/dev/null && { PY="$p"; break; }
+done
+if [ -n "$PY" ] && [ -f "$RT_PY" ]; then
+    RT_LINE=$("$PY" "$(cygpath -w "$RT_PY")" --usb "$(cygpath -w "$USB")" --src "$(cygpath -w "$SRC_HOME")" 2>&1 | tail -1)
+    log "restore-test: ${RT_LINE:-no output}"
+    case "$RT_LINE" in
+        "RESTORE TEST PASS"*) : ;;
+        *) FAILED=1 ;;
+    esac
+else
+    log "restore-test: SKIPPED (no python with sqlite3, or $RT_PY missing)"
+    FAILED=1
+fi
+
 # Honest summary: a stage that failed marks the run FAILED → non-zero exit so
 # cron_status.json records an error instead of a silent partial backup.
 if [ "$FAILED" -ne 0 ]; then
