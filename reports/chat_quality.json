@@ -1,0 +1,1445 @@
+{
+  "generated": "2026-12-23T19:54:46",
+  "source": "C:\\Users\\viper\\AIGEN_SYS\\repos\\mindpalace\\chat_logs",
+  "days": {
+    "2026-08-20": {
+      "n": 5,
+      "unique_pct": 100.0,
+      "code_pct": 60.0,
+      "meta_pct": 0.0,
+      "median_len": 1979,
+      "by_bot": {
+        "(none)": 5
+      },
+      "by_kind": {
+        "(none)": 5
+      }
+    },
+    "2026-08-21": {
+      "n": 91,
+      "unique_pct": 86.8,
+      "code_pct": 19.8,
+      "meta_pct": 0.0,
+      "median_len": 400,
+      "by_bot": {
+        "(none)": 91
+      },
+      "by_kind": {
+        "(none)": 91
+      }
+    },
+    "2026-08-22": {
+      "n": 8,
+      "unique_pct": 100.0,
+      "code_pct": 50.0,
+      "meta_pct": 0.0,
+      "median_len": 1691.0,
+      "by_bot": {
+        "(none)": 8
+      },
+      "by_kind": {
+        "(none)": 8
+      }
+    },
+    "2026-08-23": {
+      "n": 38,
+      "unique_pct": 89.5,
+      "code_pct": 76.3,
+      "meta_pct": 0.0,
+      "median_len": 2475.5,
+      "by_bot": {
+        "(none)": 38
+      },
+      "by_kind": {
+        "(none)": 38
+      }
+    },
+    "2026-08-24": {
+      "n": 84,
+      "unique_pct": 54.8,
+      "code_pct": 17.9,
+      "meta_pct": 0.0,
+      "median_len": 410.0,
+      "by_bot": {
+        "(none)": 84
+      },
+      "by_kind": {
+        "(none)": 84
+      }
+    },
+    "2026-08-25": {
+      "n": 84,
+      "unique_pct": 65.5,
+      "code_pct": 42.9,
+      "meta_pct": 0.0,
+      "median_len": 1342.0,
+      "by_bot": {
+        "(none)": 84
+      },
+      "by_kind": {
+        "(none)": 84
+      }
+    },
+    "2026-08-26": {
+      "n": 82,
+      "unique_pct": 24.4,
+      "code_pct": 14.6,
+      "meta_pct": 0.0,
+      "median_len": 476.0,
+      "by_bot": {
+        "(none)": 82
+      },
+      "by_kind": {
+        "(none)": 82
+      }
+    },
+    "2026-08-27": {
+      "n": 83,
+      "unique_pct": 14.5,
+      "code_pct": 0.0,
+      "meta_pct": 0.0,
+      "median_len": 427,
+      "by_bot": {
+        "(none)": 83
+      },
+      "by_kind": {
+        "(none)": 83
+      }
+    },
+    "2026-08-28": {
+      "n": 83,
+      "unique_pct": 1.2,
+      "code_pct": 0.0,
+      "meta_pct": 0.0,
+      "median_len": 427,
+      "by_bot": {
+        "(none)": 83
+      },
+      "by_kind": {
+        "(none)": 83
+      }
+    },
+    "2026-08-29": {
+      "n": 62,
+      "unique_pct": 12.9,
+      "code_pct": 0.0,
+      "meta_pct": 0.0,
+      "median_len": 427.0,
+      "by_bot": {
+        "(none)": 62
+      },
+      "by_kind": {
+        "(none)": 62
+      }
+    },
+    "2026-08-30": {
+      "n": 96,
+      "unique_pct": 69.8,
+      "code_pct": 17.7,
+      "meta_pct": 0.0,
+      "median_len": 449.0,
+      "by_bot": {
+        "(none)": 96
+      },
+      "by_kind": {
+        "(none)": 96
+      }
+    },
+    "2026-08-31": {
+      "n": 80,
+      "unique_pct": 67.5,
+      "code_pct": 70.0,
+      "meta_pct": 0.0,
+      "median_len": 1570.0,
+      "by_bot": {
+        "(none)": 80
+      },
+      "by_kind": {
+        "(none)": 80
+      }
+    },
+    "2026-09-01": {
+      "n": 117,
+      "unique_pct": 53.0,
+      "code_pct": 51.3,
+      "meta_pct": 0.0,
+      "median_len": 765,
+      "by_bot": {
+        "(none)": 117
+      },
+      "by_kind": {
+        "(none)": 117
+      }
+    },
+    "2026-09-02": {
+      "n": 155,
+      "unique_pct": 47.7,
+      "code_pct": 67.7,
+      "meta_pct": 0.0,
+      "median_len": 696,
+      "by_bot": {
+        "(none)": 155
+      },
+      "by_kind": {
+        "(none)": 155
+      }
+    },
+    "2026-09-03": {
+      "n": 265,
+      "unique_pct": 50.2,
+      "code_pct": 53.2,
+      "meta_pct": 0.0,
+      "median_len": 434,
+      "by_bot": {
+        "(none)": 265
+      },
+      "by_kind": {
+        "(none)": 265
+      }
+    },
+    "2026-09-04": {
+      "n": 316,
+      "unique_pct": 29.1,
+      "code_pct": 49.7,
+      "meta_pct": 0.0,
+      "median_len": 608.5,
+      "by_bot": {
+        "(none)": 316
+      },
+      "by_kind": {
+        "(none)": 316
+      }
+    },
+    "2026-09-05": {
+      "n": 164,
+      "unique_pct": 23.2,
+      "code_pct": 75.6,
+      "meta_pct": 0.0,
+      "median_len": 1065.0,
+      "by_bot": {
+        "(none)": 164
+      },
+      "by_kind": {
+        "(none)": 164
+      }
+    },
+    "2026-09-06": {
+      "n": 23,
+      "unique_pct": 69.6,
+      "code_pct": 30.4,
+      "meta_pct": 0.0,
+      "median_len": 154,
+      "by_bot": {
+        "(none)": 23
+      },
+      "by_kind": {
+        "(none)": 23
+      }
+    },
+    "2026-09-08": {
+      "n": 1,
+      "unique_pct": 100.0,
+      "code_pct": 0.0,
+      "meta_pct": 0.0,
+      "median_len": 21,
+      "by_bot": {
+        "(none)": 1
+      },
+      "by_kind": {
+        "(none)": 1
+      }
+    },
+    "2026-09-11": {
+      "n": 1,
+      "unique_pct": 100.0,
+      "code_pct": 0.0,
+      "meta_pct": 0.0,
+      "median_len": 21,
+      "by_bot": {
+        "(none)": 1
+      },
+      "by_kind": {
+        "(none)": 1
+      }
+    },
+    "2026-09-21": {
+      "n": 37,
+      "unique_pct": 40.5,
+      "code_pct": 0.0,
+      "meta_pct": 0.0,
+      "median_len": 33,
+      "by_bot": {
+        "(none)": 37
+      },
+      "by_kind": {
+        "(none)": 37
+      }
+    },
+    "2026-09-22": {
+      "n": 127,
+      "unique_pct": 37.0,
+      "code_pct": 0.0,
+      "meta_pct": 2.4,
+      "median_len": 35,
+      "by_bot": {
+        "(none)": 88,
+        "Scout": 20,
+        "Quorum": 17,
+        "Explorer": 1,
+        "Critic": 1
+      },
+      "by_kind": {
+        "(none)": 88,
+        "VISIT": 20,
+        "APPROVED": 17,
+        "REASONING": 2
+      }
+    },
+    "2026-09-23": {
+      "n": 25,
+      "unique_pct": 68.0,
+      "code_pct": 0.0,
+      "meta_pct": 12.0,
+      "median_len": 25,
+      "by_bot": {
+        "Scout": 14,
+        "Quorum": 9,
+        "Critic": 2
+      },
+      "by_kind": {
+        "VISIT": 14,
+        "APPROVED": 9,
+        "REASONING": 2
+      }
+    },
+    "2026-09-24": {
+      "n": 226,
+      "unique_pct": 34.5,
+      "code_pct": 0.0,
+      "meta_pct": 3.1,
+      "median_len": 27.0,
+      "by_bot": {
+        "Scout": 135,
+        "Quorum": 84,
+        "Explorer": 4,
+        "Critic": 2,
+        "(none)": 1
+      },
+      "by_kind": {
+        "VISIT": 135,
+        "APPROVED": 84,
+        "REASONING": 6,
+        "(none)": 1
+      }
+    },
+    "2026-09-25": {
+      "n": 6021,
+      "unique_pct": 6.7,
+      "code_pct": 0.6,
+      "meta_pct": 0.6,
+      "median_len": 24,
+      "by_bot": {
+        "Scout": 5940,
+        "Quorum": 47,
+        "(none)": 31,
+        "Explorer": 2,
+        "Critic": 1
+      },
+      "by_kind": {
+        "VISIT": 5744,
+        "RETIRED": 196,
+        "APPROVED": 47,
+        "(none)": 31,
+        "REASONING": 3
+      }
+    },
+    "2026-09-26": {
+      "n": 80,
+      "unique_pct": 56.2,
+      "code_pct": 0.0,
+      "meta_pct": 77.5,
+      "median_len": 39.0,
+      "by_bot": {
+        "(none)": 60,
+        "Scout": 11,
+        "Quorum": 9
+      },
+      "by_kind": {
+        "(none)": 60,
+        "VISIT": 11,
+        "APPROVED": 9
+      }
+    },
+    "2026-09-27": {
+      "n": 7461,
+      "unique_pct": 5.6,
+      "code_pct": 0.6,
+      "meta_pct": 2.9,
+      "median_len": 25,
+      "by_bot": {
+        "Scout": 7159,
+        "(none)": 210,
+        "Quorum": 82,
+        "Explorer": 6,
+        "Critic": 4
+      },
+      "by_kind": {
+        "VISIT": 6923,
+        "RETIRED": 236,
+        "(none)": 210,
+        "APPROVED": 82,
+        "REASONING": 10
+      }
+    },
+    "2026-09-28": {
+      "n": 13779,
+      "unique_pct": 3.6,
+      "code_pct": 0.6,
+      "meta_pct": 1.1,
+      "median_len": 24,
+      "by_bot": {
+        "Scout": 13572,
+        "(none)": 150,
+        "Quorum": 52,
+        "Explorer": 4,
+        "Critic": 1
+      },
+      "by_kind": {
+        "VISIT": 13121,
+        "RETIRED": 451,
+        "(none)": 150,
+        "APPROVED": 52,
+        "REASONING": 5
+      }
+    },
+    "2026-09-29": {
+      "n": 11067,
+      "unique_pct": 4.9,
+      "code_pct": 0.6,
+      "meta_pct": 1.7,
+      "median_len": 25,
+      "by_bot": {
+        "Scout": 10842,
+        "(none)": 181,
+        "Quorum": 38,
+        "Critic": 4,
+        "Explorer": 2
+      },
+      "by_kind": {
+        "VISIT": 10482,
+        "RETIRED": 360,
+        "(none)": 181,
+        "APPROVED": 38,
+        "REASONING": 6
+      }
+    },
+    "2026-09-30": {
+      "n": 13981,
+      "unique_pct": 4.1,
+      "code_pct": 0.6,
+      "meta_pct": 0.9,
+      "median_len": 25,
+      "by_bot": {
+        "Scout": 13831,
+        "(none)": 120,
+        "Quorum": 29,
+        "Explorer": 1
+      },
+      "by_kind": {
+        "VISIT": 13371,
+        "RETIRED": 460,
+        "(none)": 120,
+        "APPROVED": 29,
+        "REASONING": 1
+      }
+    },
+    "2026-10-01": {
+      "n": 9853,
+      "unique_pct": 4.4,
+      "code_pct": 0.6,
+      "meta_pct": 0.3,
+      "median_len": 24,
+      "by_bot": {
+        "Scout": 9788,
+        "Quorum": 33,
+        "(none)": 30,
+        "Explorer": 1,
+        "Critic": 1
+      },
+      "by_kind": {
+        "VISIT": 9463,
+        "RETIRED": 325,
+        "APPROVED": 33,
+        "(none)": 30,
+        "REASONING": 2
+      }
+    },
+    "2026-10-02": {
+      "n": 13795,
+      "unique_pct": 4.7,
+      "code_pct": 0.6,
+      "meta_pct": 0.2,
+      "median_len": 25,
+      "by_bot": {
+        "Scout": 13737,
+        "(none)": 30,
+        "Quorum": 25,
+        "Critic": 3
+      },
+      "by_kind": {
+        "VISIT": 13280,
+        "RETIRED": 457,
+        "(none)": 30,
+        "APPROVED": 25,
+        "REASONING": 3
+      }
+    },
+    "2026-10-03": {
+      "n": 9562,
+      "unique_pct": 4.2,
+      "code_pct": 0.6,
+      "meta_pct": 2.3,
+      "median_len": 24.0,
+      "by_bot": {
+        "Scout": 9280,
+        "(none)": 210,
+        "Quorum": 67,
+        "Explorer": 5
+      },
+      "by_kind": {
+        "VISIT": 8974,
+        "RETIRED": 306,
+        "(none)": 210,
+        "APPROVED": 67,
+        "REASONING": 5
+      }
+    },
+    "2026-10-06": {
+      "n": 10121,
+      "unique_pct": 3.5,
+      "code_pct": 0.6,
+      "meta_pct": 0.0,
+      "median_len": 24,
+      "by_bot": {
+        "Scout": 10043,
+        "Quorum": 71,
+        "Explorer": 7
+      },
+      "by_kind": {
+        "VISIT": 9711,
+        "RETIRED": 332,
+        "APPROVED": 71,
+        "REASONING": 7
+      }
+    },
+    "2026-10-07": {
+      "n": 12741,
+      "unique_pct": 3.6,
+      "code_pct": 0.5,
+      "meta_pct": 0.0,
+      "median_len": 24,
+      "by_bot": {
+        "Scout": 12719,
+        "Quorum": 20,
+        "Explorer": 2
+      },
+      "by_kind": {
+        "VISIT": 12296,
+        "RETIRED": 423,
+        "APPROVED": 20,
+        "REASONING": 2
+      }
+    },
+    "2026-10-08": {
+      "n": 12306,
+      "unique_pct": 4.5,
+      "code_pct": 0.5,
+      "meta_pct": 0.0,
+      "median_len": 24.0,
+      "by_bot": {
+        "Scout": 12294,
+        "Quorum": 10,
+        "(none)": 1,
+        "Explorer": 1
+      },
+      "by_kind": {
+        "VISIT": 11885,
+        "RETIRED": 409,
+        "APPROVED": 10,
+        "(none)": 1,
+        "REASONING": 1
+      }
+    },
+    "2026-10-09": {
+      "n": 13164,
+      "unique_pct": 4.7,
+      "code_pct": 0.5,
+      "meta_pct": 1.4,
+      "median_len": 24.0,
+      "by_bot": {
+        "Scout": 12694,
+        "Quorum": 263,
+        "(none)": 180,
+        "Explorer": 19,
+        "Critic": 8
+      },
+      "by_kind": {
+        "VISIT": 12282,
+        "RETIRED": 412,
+        "APPROVED": 263,
+        "(none)": 180,
+        "REASONING": 27
+      }
+    },
+    "2026-10-10": {
+      "n": 9724,
+      "unique_pct": 5.1,
+      "code_pct": 0.6,
+      "meta_pct": 0.0,
+      "median_len": 24.0,
+      "by_bot": {
+        "Scout": 9711,
+        "Quorum": 10,
+        "(none)": 2,
+        "Explorer": 1
+      },
+      "by_kind": {
+        "VISIT": 9388,
+        "RETIRED": 323,
+        "APPROVED": 10,
+        "(none)": 2,
+        "REASONING": 1
+      }
+    },
+    "2026-10-11": {
+      "n": 9888,
+      "unique_pct": 4.2,
+      "code_pct": 0.4,
+      "meta_pct": 5.6,
+      "median_len": 26.0,
+      "by_bot": {
+        "Scout": 9037,
+        "(none)": 540,
+        "Quorum": 301,
+        "Critic": 5,
+        "Explorer": 5
+      },
+      "by_kind": {
+        "VISIT": 8747,
+        "(none)": 540,
+        "APPROVED": 301,
+        "RETIRED": 290,
+        "REASONING": 10
+      }
+    },
+    "2026-10-12": {
+      "n": 13976,
+      "unique_pct": 3.5,
+      "code_pct": 0.4,
+      "meta_pct": 0.9,
+      "median_len": 25.0,
+      "by_bot": {
+        "Scout": 13718,
+        "Quorum": 126,
+        "(none)": 120,
+        "Explorer": 8,
+        "Critic": 4
+      },
+      "by_kind": {
+        "VISIT": 13268,
+        "RETIRED": 450,
+        "APPROVED": 126,
+        "(none)": 120,
+        "REASONING": 12
+      }
+    },
+    "2026-10-13": {
+      "n": 12266,
+      "unique_pct": 4.7,
+      "code_pct": 0.5,
+      "meta_pct": 0.0,
+      "median_len": 24.0,
+      "by_bot": {
+        "Scout": 12266
+      },
+      "by_kind": {
+        "VISIT": 11857,
+        "RETIRED": 409
+      }
+    },
+    "2026-10-14": {
+      "n": 11420,
+      "unique_pct": 4.8,
+      "code_pct": 0.6,
+      "meta_pct": 0.0,
+      "median_len": 24.0,
+      "by_bot": {
+        "Scout": 11420
+      },
+      "by_kind": {
+        "VISIT": 11039,
+        "RETIRED": 381
+      }
+    },
+    "2026-10-15": {
+      "n": 12362,
+      "unique_pct": 5.0,
+      "code_pct": 0.6,
+      "meta_pct": 0.3,
+      "median_len": 24.0,
+      "by_bot": {
+        "Scout": 12181,
+        "Quorum": 149,
+        "(none)": 30,
+        "Critic": 2
+      },
+      "by_kind": {
+        "VISIT": 11781,
+        "RETIRED": 400,
+        "APPROVED": 149,
+        "(none)": 30,
+        "REASONING": 2
+      }
+    },
+    "2026-10-16": {
+      "n": 12395,
+      "unique_pct": 5.0,
+      "code_pct": 0.6,
+      "meta_pct": 0.5,
+      "median_len": 24,
+      "by_bot": {
+        "Scout": 12307,
+        "(none)": 60,
+        "Quorum": 28
+      },
+      "by_kind": {
+        "VISIT": 11899,
+        "RETIRED": 408,
+        "(none)": 60,
+        "APPROVED": 28
+      }
+    },
+    "2026-10-17": {
+      "n": 12414,
+      "unique_pct": 4.6,
+      "code_pct": 0.5,
+      "meta_pct": 1.2,
+      "median_len": 25.0,
+      "by_bot": {
+        "Scout": 12228,
+        "(none)": 150,
+        "Quorum": 33,
+        "Explorer": 3
+      },
+      "by_kind": {
+        "VISIT": 11824,
+        "RETIRED": 404,
+        "(none)": 150,
+        "APPROVED": 33,
+        "REASONING": 3
+      }
+    },
+    "2026-10-18": {
+      "n": 9520,
+      "unique_pct": 5.1,
+      "code_pct": 0.5,
+      "meta_pct": 8.5,
+      "median_len": 26.0,
+      "by_bot": {
+        "Scout": 8688,
+        "(none)": 780,
+        "Quorum": 52
+      },
+      "by_kind": {
+        "VISIT": 8401,
+        "(none)": 780,
+        "RETIRED": 287,
+        "APPROVED": 52
+      }
+    },
+    "2026-10-19": {
+      "n": 469,
+      "unique_pct": 38.2,
+      "code_pct": 0.4,
+      "meta_pct": 6.6,
+      "median_len": 24,
+      "by_bot": {
+        "Scout": 425,
+        "(none)": 30,
+        "Quorum": 14
+      },
+      "by_kind": {
+        "VISIT": 411,
+        "(none)": 30,
+        "APPROVED": 14,
+        "RETIRED": 14
+      }
+    },
+    "2026-10-20": {
+      "n": 1199,
+      "unique_pct": 15.2,
+      "code_pct": 0.3,
+      "meta_pct": 41.4,
+      "median_len": 38,
+      "by_bot": {
+        "Scout": 662,
+        "(none)": 480,
+        "Quorum": 55,
+        "Critic": 2
+      },
+      "by_kind": {
+        "VISIT": 642,
+        "(none)": 480,
+        "APPROVED": 55,
+        "RETIRED": 20,
+        "REASONING": 2
+      }
+    },
+    "2026-10-21": {
+      "n": 526,
+      "unique_pct": 16.7,
+      "code_pct": 2.5,
+      "meta_pct": 53.0,
+      "median_len": 39.0,
+      "by_bot": {
+        "(none)": 270,
+        "Scout": 145,
+        "Quorum": 110,
+        "Critic": 1
+      },
+      "by_kind": {
+        "(none)": 270,
+        "VISIT": 143,
+        "APPROVED": 110,
+        "RETIRED": 2,
+        "REASONING": 1
+      }
+    },
+    "2026-10-23": {
+      "n": 1179,
+      "unique_pct": 10.3,
+      "code_pct": 0.0,
+      "meta_pct": 47.3,
+      "median_len": 39,
+      "by_bot": {
+        "(none)": 540,
+        "Scout": 419,
+        "Quorum": 220
+      },
+      "by_kind": {
+        "(none)": 540,
+        "VISIT": 414,
+        "APPROVED": 220,
+        "RETIRED": 5
+      }
+    },
+    "2026-10-25": {
+      "n": 703,
+      "unique_pct": 9.4,
+      "code_pct": 0.0,
+      "meta_pct": 57.3,
+      "median_len": 39,
+      "by_bot": {
+        "(none)": 390,
+        "Scout": 167,
+        "Quorum": 146
+      },
+      "by_kind": {
+        "(none)": 390,
+        "VISIT": 167,
+        "APPROVED": 146
+      }
+    },
+    "2026-10-27": {
+      "n": 380,
+      "unique_pct": 18.4,
+      "code_pct": 0.0,
+      "meta_pct": 65.3,
+      "median_len": 39.0,
+      "by_bot": {
+        "(none)": 240,
+        "Scout": 72,
+        "Quorum": 61,
+        "Critic": 5,
+        "Explorer": 2
+      },
+      "by_kind": {
+        "(none)": 240,
+        "VISIT": 72,
+        "APPROVED": 61,
+        "REASONING": 7
+      }
+    },
+    "2026-10-29": {
+      "n": 266,
+      "unique_pct": 12.4,
+      "code_pct": 12.0,
+      "meta_pct": 0.0,
+      "median_len": 25.0,
+      "by_bot": {
+        "Scout": 210,
+        "Quorum": 56
+      },
+      "by_kind": {
+        "VISIT": 203,
+        "APPROVED": 56,
+        "RETIRED": 7
+      }
+    },
+    "2026-11-01": {
+      "n": 266,
+      "unique_pct": 12.4,
+      "code_pct": 12.4,
+      "meta_pct": 0.0,
+      "median_len": 25.0,
+      "by_bot": {
+        "Scout": 210,
+        "Quorum": 56
+      },
+      "by_kind": {
+        "VISIT": 203,
+        "APPROVED": 56,
+        "RETIRED": 7
+      }
+    },
+    "2026-11-03": {
+      "n": 267,
+      "unique_pct": 12.7,
+      "code_pct": 12.4,
+      "meta_pct": 0.0,
+      "median_len": 25,
+      "by_bot": {
+        "Scout": 210,
+        "Quorum": 56,
+        "Critic": 1
+      },
+      "by_kind": {
+        "VISIT": 203,
+        "APPROVED": 56,
+        "RETIRED": 7,
+        "REASONING": 1
+      }
+    },
+    "2026-11-04": {
+      "n": 266,
+      "unique_pct": 12.4,
+      "code_pct": 12.4,
+      "meta_pct": 0.0,
+      "median_len": 25.0,
+      "by_bot": {
+        "Scout": 210,
+        "Quorum": 56
+      },
+      "by_kind": {
+        "VISIT": 203,
+        "APPROVED": 56,
+        "RETIRED": 7
+      }
+    },
+    "2026-11-06": {
+      "n": 271,
+      "unique_pct": 12.5,
+      "code_pct": 12.2,
+      "meta_pct": 0.0,
+      "median_len": 25,
+      "by_bot": {
+        "Scout": 212,
+        "Quorum": 58,
+        "Explorer": 1
+      },
+      "by_kind": {
+        "VISIT": 205,
+        "APPROVED": 58,
+        "RETIRED": 7,
+        "REASONING": 1
+      }
+    },
+    "2026-11-07": {
+      "n": 534,
+      "unique_pct": 6.6,
+      "code_pct": 12.0,
+      "meta_pct": 0.0,
+      "median_len": 25.0,
+      "by_bot": {
+        "Scout": 420,
+        "Quorum": 112,
+        "Critic": 1,
+        "Explorer": 1
+      },
+      "by_kind": {
+        "VISIT": 406,
+        "APPROVED": 112,
+        "RETIRED": 14,
+        "REASONING": 2
+      }
+    },
+    "2026-11-08": {
+      "n": 534,
+      "unique_pct": 6.6,
+      "code_pct": 12.0,
+      "meta_pct": 0.0,
+      "median_len": 25.0,
+      "by_bot": {
+        "Scout": 420,
+        "Quorum": 112,
+        "Explorer": 2
+      },
+      "by_kind": {
+        "VISIT": 406,
+        "APPROVED": 112,
+        "RETIRED": 14,
+        "REASONING": 2
+      }
+    },
+    "2026-11-09": {
+      "n": 226,
+      "unique_pct": 35.8,
+      "code_pct": 0.0,
+      "meta_pct": 0.0,
+      "median_len": 32.0,
+      "by_bot": {
+        "Scout": 210,
+        "Quorum": 16
+      },
+      "by_kind": {
+        "VISIT": 203,
+        "APPROVED": 16,
+        "RETIRED": 7
+      }
+    },
+    "2026-11-10": {
+      "n": 267,
+      "unique_pct": 12.7,
+      "code_pct": 12.0,
+      "meta_pct": 0.0,
+      "median_len": 25,
+      "by_bot": {
+        "Scout": 210,
+        "Quorum": 56,
+        "Critic": 1
+      },
+      "by_kind": {
+        "VISIT": 203,
+        "APPROVED": 56,
+        "RETIRED": 7,
+        "REASONING": 1
+      }
+    },
+    "2026-11-13": {
+      "n": 48,
+      "unique_pct": 100.0,
+      "code_pct": 0.0,
+      "meta_pct": 0.0,
+      "median_len": 39.0,
+      "by_bot": {
+        "Scout": 30,
+        "Quorum": 16,
+        "(none)": 2
+      },
+      "by_kind": {
+        "VISIT": 29,
+        "APPROVED": 16,
+        "(none)": 2,
+        "RETIRED": 1
+      }
+    },
+    "2026-11-15": {
+      "n": 272,
+      "unique_pct": 29.8,
+      "code_pct": 0.0,
+      "meta_pct": 0.0,
+      "median_len": 35.0,
+      "by_bot": {
+        "Scout": 240,
+        "Quorum": 32
+      },
+      "by_kind": {
+        "VISIT": 232,
+        "APPROVED": 32,
+        "RETIRED": 8
+      }
+    },
+    "2026-11-16": {
+      "n": 101,
+      "unique_pct": 65.3,
+      "code_pct": 0.0,
+      "meta_pct": 61.4,
+      "median_len": 39,
+      "by_bot": {
+        "(none)": 60,
+        "Scout": 36,
+        "Quorum": 4,
+        "Critic": 1
+      },
+      "by_kind": {
+        "(none)": 60,
+        "VISIT": 35,
+        "APPROVED": 4,
+        "RETIRED": 1,
+        "REASONING": 1
+      }
+    },
+    "2026-11-18": {
+      "n": 284,
+      "unique_pct": 36.3,
+      "code_pct": 0.0,
+      "meta_pct": 54.6,
+      "median_len": 39.0,
+      "by_bot": {
+        "(none)": 150,
+        "Scout": 105,
+        "Quorum": 26,
+        "Explorer": 2,
+        "Critic": 1
+      },
+      "by_kind": {
+        "(none)": 150,
+        "VISIT": 102,
+        "APPROVED": 26,
+        "RETIRED": 3,
+        "REASONING": 3
+      }
+    },
+    "2026-11-19": {
+      "n": 30,
+      "unique_pct": 100.0,
+      "code_pct": 0.0,
+      "meta_pct": 0.0,
+      "median_len": 35.5,
+      "by_bot": {
+        "Scout": 30
+      },
+      "by_kind": {
+        "VISIT": 29,
+        "RETIRED": 1
+      }
+    },
+    "2026-11-22": {
+      "n": 167,
+      "unique_pct": 38.3,
+      "code_pct": 0.0,
+      "meta_pct": 55.7,
+      "median_len": 39,
+      "by_bot": {
+        "(none)": 90,
+        "Scout": 69,
+        "Quorum": 6,
+        "Explorer": 2
+      },
+      "by_kind": {
+        "(none)": 90,
+        "VISIT": 67,
+        "APPROVED": 6,
+        "RETIRED": 2,
+        "REASONING": 2
+      }
+    },
+    "2026-11-24": {
+      "n": 106,
+      "unique_pct": 34.0,
+      "code_pct": 0.0,
+      "meta_pct": 87.7,
+      "median_len": 39.0,
+      "by_bot": {
+        "(none)": 90,
+        "Scout": 9,
+        "Quorum": 6,
+        "Critic": 1
+      },
+      "by_kind": {
+        "(none)": 90,
+        "VISIT": 9,
+        "APPROVED": 6,
+        "REASONING": 1
+      }
+    },
+    "2026-11-25": {
+      "n": 65,
+      "unique_pct": 96.9,
+      "code_pct": 0.0,
+      "meta_pct": 47.7,
+      "median_len": 39,
+      "by_bot": {
+        "Scout": 33,
+        "(none)": 30,
+        "Quorum": 2
+      },
+      "by_kind": {
+        "VISIT": 32,
+        "(none)": 30,
+        "APPROVED": 2,
+        "RETIRED": 1
+      }
+    },
+    "2026-11-26": {
+      "n": 71,
+      "unique_pct": 50.7,
+      "code_pct": 0.0,
+      "meta_pct": 87.3,
+      "median_len": 39,
+      "by_bot": {
+        "(none)": 60,
+        "Scout": 6,
+        "Quorum": 4,
+        "Critic": 1
+      },
+      "by_kind": {
+        "(none)": 60,
+        "VISIT": 6,
+        "APPROVED": 4,
+        "REASONING": 1
+      }
+    },
+    "2026-11-29": {
+      "n": 70,
+      "unique_pct": 50.0,
+      "code_pct": 0.0,
+      "meta_pct": 88.6,
+      "median_len": 39.0,
+      "by_bot": {
+        "(none)": 60,
+        "Scout": 6,
+        "Quorum": 4
+      },
+      "by_kind": {
+        "(none)": 60,
+        "VISIT": 6,
+        "APPROVED": 4
+      }
+    },
+    "2026-11-30": {
+      "n": 36,
+      "unique_pct": 100.0,
+      "code_pct": 0.0,
+      "meta_pct": 86.1,
+      "median_len": 39.0,
+      "by_bot": {
+        "(none)": 30,
+        "Scout": 3,
+        "Quorum": 2,
+        "Explorer": 1
+      },
+      "by_kind": {
+        "(none)": 30,
+        "VISIT": 3,
+        "APPROVED": 2,
+        "REASONING": 1
+      }
+    },
+    "2026-12-01": {
+      "n": 46,
+      "unique_pct": 100.0,
+      "code_pct": 0.0,
+      "meta_pct": 0.0,
+      "median_len": 40.5,
+      "by_bot": {
+        "Scout": 30,
+        "Quorum": 16
+      },
+      "by_kind": {
+        "VISIT": 29,
+        "APPROVED": 16,
+        "RETIRED": 1
+      }
+    },
+    "2026-12-03": {
+      "n": 413,
+      "unique_pct": 30.0,
+      "code_pct": 0.0,
+      "meta_pct": 30.0,
+      "median_len": 38,
+      "by_bot": {
+        "Scout": 247,
+        "(none)": 120,
+        "Quorum": 44,
+        "Explorer": 2
+      },
+      "by_kind": {
+        "VISIT": 240,
+        "(none)": 120,
+        "APPROVED": 44,
+        "RETIRED": 7,
+        "REASONING": 2
+      }
+    },
+    "2026-12-04": {
+      "n": 325,
+      "unique_pct": 35.7,
+      "code_pct": 0.0,
+      "meta_pct": 19.1,
+      "median_len": 38,
+      "by_bot": {
+        "Scout": 228,
+        "(none)": 60,
+        "Quorum": 36,
+        "Explorer": 1
+      },
+      "by_kind": {
+        "VISIT": 221,
+        "(none)": 60,
+        "APPROVED": 36,
+        "RETIRED": 7,
+        "REASONING": 1
+      }
+    },
+    "2026-12-09": {
+      "n": 30,
+      "unique_pct": 100.0,
+      "code_pct": 3.3,
+      "meta_pct": 0.0,
+      "median_len": 35.0,
+      "by_bot": {
+        "Scout": 30
+      },
+      "by_kind": {
+        "VISIT": 29,
+        "RETIRED": 1
+      }
+    },
+    "2026-12-10": {
+      "n": 90,
+      "unique_pct": 75.6,
+      "code_pct": 2.2,
+      "meta_pct": 0.0,
+      "median_len": 37.0,
+      "by_bot": {
+        "Scout": 90
+      },
+      "by_kind": {
+        "VISIT": 87,
+        "RETIRED": 3
+      }
+    },
+    "2026-12-13": {
+      "n": 30,
+      "unique_pct": 100.0,
+      "code_pct": 3.3,
+      "meta_pct": 0.0,
+      "median_len": 35.0,
+      "by_bot": {
+        "Scout": 30
+      },
+      "by_kind": {
+        "VISIT": 29,
+        "RETIRED": 1
+      }
+    },
+    "2026-12-14": {
+      "n": 30,
+      "unique_pct": 100.0,
+      "code_pct": 3.3,
+      "meta_pct": 0.0,
+      "median_len": 35.0,
+      "by_bot": {
+        "Scout": 30
+      },
+      "by_kind": {
+        "VISIT": 29,
+        "RETIRED": 1
+      }
+    },
+    "2026-12-15": {
+      "n": 196,
+      "unique_pct": 47.4,
+      "code_pct": 1.0,
+      "meta_pct": 0.0,
+      "median_len": 37.0,
+      "by_bot": {
+        "Scout": 180,
+        "Quorum": 16
+      },
+      "by_kind": {
+        "VISIT": 174,
+        "APPROVED": 16,
+        "RETIRED": 6
+      }
+    },
+    "2026-12-17": {
+      "n": 3,
+      "unique_pct": 100.0,
+      "code_pct": 0.0,
+      "meta_pct": 0.0,
+      "median_len": 36,
+      "by_bot": {
+        "Scout": 3
+      },
+      "by_kind": {
+        "VISIT": 3
+      }
+    },
+    "2026-12-19": {
+      "n": 456,
+      "unique_pct": 25.7,
+      "code_pct": 1.5,
+      "meta_pct": 33.8,
+      "median_len": 39.0,
+      "by_bot": {
+        "Scout": 237,
+        "(none)": 150,
+        "Quorum": 59,
+        "Critic": 6,
+        "Explorer": 4
+      },
+      "by_kind": {
+        "VISIT": 232,
+        "(none)": 150,
+        "APPROVED": 59,
+        "REASONING": 10,
+        "RETIRED": 5
+      }
+    },
+    "2026-12-20": {
+      "n": 299,
+      "unique_pct": 42.5,
+      "code_pct": 1.3,
+      "meta_pct": 20.7,
+      "median_len": 38,
+      "by_bot": {
+        "Scout": 216,
+        "(none)": 61,
+        "Quorum": 20,
+        "Explorer": 2
+      },
+      "by_kind": {
+        "VISIT": 209,
+        "(none)": 61,
+        "APPROVED": 20,
+        "RETIRED": 7,
+        "REASONING": 2
+      }
+    },
+    "2026-12-21": {
+      "n": 1,
+      "unique_pct": 100.0,
+      "code_pct": 0.0,
+      "meta_pct": 0.0,
+      "median_len": 8,
+      "by_bot": {
+        "(none)": 1
+      },
+      "by_kind": {
+        "(none)": 1
+      }
+    },
+    "2026-12-23": {
+      "n": 84,
+      "unique_pct": 100.0,
+      "code_pct": 1.2,
+      "meta_pct": 36.9,
+      "median_len": 39.0,
+      "by_bot": {
+        "Scout": 33,
+        "(none)": 30,
+        "Quorum": 18,
+        "Spawner": 3
+      },
+      "by_kind": {
+        "VISIT": 32,
+        "(none)": 30,
+        "APPROVED": 18,
+        "SPAWN": 3,
+        "RETIRED": 1
+      }
+    }
+  }
+}

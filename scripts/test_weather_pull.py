@@ -271,5 +271,35 @@ class Run(unittest.TestCase):
             del os.environ["MP_WEATHER_FILE"]
 
 
+class CronProtocol(unittest.TestCase):
+    """What the scheduled wrapper relies on: a line on change or failure, silence otherwise."""
+
+    def call(self, *argv, **kw):
+        import contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+            rc = wp.run(list(argv), **kw)
+        return rc, buf.getvalue().strip()
+
+    def test_change_prints_once_then_silent(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = str(Path(td) / "live_weather.json")
+            rc, first = self.call("--from-code", "75", "--out", out)
+            self.assertEqual(0, rc)
+            self.assertTrue(first.startswith("WEATHER: SNOW"), first)
+            self.assertEqual((0, ""), self.call("--from-code", "75", "--out", out))
+            self.assertTrue(self.call("--from-code", "0", "--out", out)[1].startswith("WEATHER: CLEAR"))
+
+    def test_failure_is_loud_on_stdout(self):
+        def down(*a, **k):
+            raise OSError("no net")
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "live_weather.json"
+            rc, said = self.call("--out", str(out), "--location", str(Path(td) / "none.json"), opener=down)
+            self.assertEqual(1, rc)
+            self.assertTrue(said.startswith("WEATHER_ERR"), said)
+            self.assertFalse(out.exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

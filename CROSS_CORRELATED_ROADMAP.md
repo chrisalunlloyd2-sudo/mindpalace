@@ -263,13 +263,17 @@ jpackage's own uninstaller); `INSTALLER.md` documents the verified install; two 
 
 ## 16. USB backup  (`[UB]` 11)
 
-**Status:** `PARTIAL` (downgraded 2026-11-05, #315 — mirrors UNFINISHED_BUSINESS.md §11)
-— `backup-to-usb.sh` at repo root (commit b0b61b8,
-"mirror AIGEN_SYS + hermes + databases to USB (merge-only") covers the plain
-`cp -ru` mirror path for all four targets. Still open, tracked in #186 (MP-041):
-encryption-at-rest + a restore test (draft AES-256-GCM implementation sits
-unmerged in PR #218; `grep -niE "encrypt|gpg|openssl|aes" backup-to-usb.sh`
-matches nothing).
+**Status:** `DONE` 2026-12-24 (#456; mirrors UNFINISHED_BUSINESS.md §11) —
+`backup-to-usb.sh` at repo root is now a self-sustaining dev-backup mirror:
+robocopy /XO merge-only of the local-only state, preceded every run by a
+deterministic prune-of-derivations (USB db .bak, old full snapshots, legacy
+binaries, hermes node/git/hermes-agent/cache/lsp) so the 32 GB stick no longer
+fills (was 40 FATAL skips / 3 completes), with the same classes excluded from
+the mirror. Restore test landed (#186 requirement): `scripts/usb_restore_test.py`
+stage 5 — critical files + chunk hashes + sqlite quick_check + 5-file sample
+restore with sha256, 6 tests in local_ci.sh. Encryption-at-rest: **accepted
+gap** (2026-12-24) — PR #218's in-game Java OffsiteBackup was misplaced and is
+not merged; the stick stays a plaintext mirror.
 
 
 ---

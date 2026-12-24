@@ -190,6 +190,95 @@ public class OutsideWorld {
         list.add(new Box(cx, cz, w, d));
     }
 
+    // ── House furnishing (#465) — every house is inhabited, never an empty shell ──
+    // Pure contract (testable without GL): a house of size w×d centred at (hx,hz)
+    // gets a bed, a table with 2 chairs, a rug, a shelf with 3 coloured books and
+    // ONE prop from a fixed list, seeded by the house index h. All boxes stay
+    // inside the collider footprint and keep a >=0.9m clear path from the -Z
+    // doorway. Cheap cubes only (rule 5): no new geometry/particles.
+    public static final String[] HOUSE_PROPS = {"sandwich", "lamp", "cat statue", "car model", "plant", "radio"};
+    /** Door strip half-width on the -Z face (matches insideHouseSolid). */
+    public static final float HOUSE_DOOR_HALF = 0.8f;
+
+    /** Pure: furniture boxes for house index h in a w×d house.
+     *  Each row is {dx, dz, sx, sy, sz, kind, tex}: dx/dz are offsets from the
+     *  house centre, sx/sy/sz the cube size, kind 0=bed 1=table 2=chair 3=rug
+     *  4=shelf 5=book 6=prop 7=nightlight. Deterministic for h. */
+    public static float[][] houseFurniture(int h, float w, float d) {
+        float[][] out = new float[11][];
+        int n = 0;
+        float backZ = d / 2f - 0.55f;            // furniture wall = back (+Z)
+        // Bed — back-left corner.
+        out[n++] = new float[]{-w / 2f + 0.95f, backZ - 0.35f, 1.4f, 0.5f, 1.5f, 0, Renderer.TEX_BOOK_BLUE};
+        // Table + 2 chairs — back-right (chairs stay inside the wall).
+        float tx = w / 2f - 1.25f, tz = backZ - 0.35f;
+        out[n++] = new float[]{tx, tz, 1.0f, 0.72f, 1.0f, 1, Renderer.TEX_WOOD};
+        out[n++] = new float[]{tx - 0.85f, tz, 0.42f, 0.45f, 0.42f, 2, Renderer.TEX_BARK};
+        out[n++] = new float[]{tx + 0.85f, tz, 0.42f, 0.45f, 0.42f, 2, Renderer.TEX_BARK};
+        // Rug — flat centre, clear of the door lane.
+        out[n++] = new float[]{0f, 0f, w * 0.42f, 0.03f, d * 0.42f, 3, Renderer.TEX_BOOK_RED};
+        // Wall shelf (long 1.2 in X, thin 0.2 in Z) + 3 coloured books on it.
+        float sx = -1.85f, szc = backZ + 0.12f;
+        out[n++] = new float[]{sx, szc, 1.2f, 0.22f, 0.2f, 4, Renderer.TEX_WOOD};
+        int[] bookTex = {Renderer.TEX_BOOK_RED, Renderer.TEX_BOOK, Renderer.TEX_BOOK_YELLOW};
+        for (int b = 0; b < 3; b++)
+            out[n++] = new float[]{sx - 0.4f + 0.4f * b, szc, 0.12f, 0.30f, 0.14f, 5, bookTex[b % 3]};
+        // One prop picked from HOUSE_PROPS by the house seed, front-right corner
+        // (between table and door lane, clear of the 1.6m door strip).
+        int pi = Math.floorMod(h, HOUSE_PROPS.length);
+        out[n++] = new float[]{w / 2f - 0.55f, d / 2f - 1.15f, 0.42f, pi == 1 ? 0.75f : 0.5f, 0.42f, 6, Renderer.TEX_NEON_AMBER};
+        // Night light: warm emissive cube high on the back wall.
+        out[n++] = new float[]{0f, backZ - 0.1f, 0.22f, 0.22f, 0.22f, 7, Renderer.TEX_NEON_AMBER};
+        return java.util.Arrays.copyOf(out, n);
+    }
+
+    /** The prop name for house index h (fixed list, deterministic). */
+    public static String housePropName(int h) {
+        return HOUSE_PROPS[Math.floorMod(h, HOUSE_PROPS.length)];
+    }
+
+    /** True if every furniture box stays inside the footprint and clears the
+     *  -Z doorway lane (>=0.9 m from the door strip). */
+    public static boolean houseFurnitureClear(int h, float w, float d) {
+        for (float[] f : houseFurniture(h, w, d)) {
+            float hw = f[2] / 2f, hd = f[4] / 2f;
+            if (f[0] - hw < -w / 2f + 0.05f || f[0] + hw > w / 2f - 0.05f) return false;
+            if (f[1] - hd < -d / 2f + 0.05f || f[1] + hd > d / 2f - 0.05f) return false;
+            boolean inDoorX = Math.abs(f[0]) < HOUSE_DOOR_HALF + hw;
+            boolean nearDoorZ = f[1] - hd < -d / 2f + 0.9f;
+            if (inDoorX && nearDoorZ) return false;
+        }
+        return true;
+    }
+
+    /** Draw the pure furniture contract for house index h (cheap cubes only). */
+    private void furnishHouse(Renderer r, float hx, float floorY, float hz, boolean night, int h, float w, float d) {
+        for (float[] f : houseFurniture(h, w, d)) {
+            float y = floorY + 0.15f + f[3] / 2f;   // on the floor slab
+            if (f[5] == 3f) y = floorY + 0.17f;     // rug flat on the slab
+            if (f[5] == 4f) y = floorY + 1.55f;     // wall shelf
+            if (f[5] == 5f) y = floorY + 1.80f;     // books on the shelf
+            if (f[5] == 7f) { if (!night) continue; y = floorY + 2.55f; } // night light
+            r.drawCubeColor(new Vector3f(hx + f[0], y, hz + f[1]),
+                new Vector3f(f[2], f[3], f[4]), texColor((int) f[6], 0), texColor((int) f[6], 1), texColor((int) f[6], 2));
+        }
+    }
+
+    /** Approximate the Renderer texture palette for the cube-colour draw. */
+    private static float texColor(int tex, int ch) {
+        switch (tex) {
+            case Renderer.TEX_BOOK_BLUE:   return ch == 0 ? 0.15f : ch == 1 ? 0.30f : 0.55f;
+            case Renderer.TEX_BOOK_RED:    return ch == 0 ? 0.55f : ch == 1 ? 0.15f : 0.15f;
+            case Renderer.TEX_BOOK:        return ch == 0 ? 0.15f : ch == 1 ? 0.40f : 0.25f;
+            case Renderer.TEX_BOOK_YELLOW: return ch == 0 ? 0.60f : ch == 1 ? 0.55f : 0.15f;
+            case Renderer.TEX_NEON_AMBER:  return ch == 0 ? 1.00f : ch == 1 ? 0.78f : 0.30f;
+            case Renderer.TEX_BARK:        return ch == 0 ? 0.36f : ch == 1 ? 0.28f : 0.20f;
+            case Renderer.TEX_WOOD:        return ch == 0 ? 0.42f : ch == 1 ? 0.27f : 0.14f;
+            default:                       return 0.45f;
+        }
+    }
+
+
     /** All building colliders (walls only — houses' doorways handled apart). */
     public java.util.List<Box> getColliders() { return colliders; }
 
@@ -404,6 +493,21 @@ public class OutsideWorld {
 
     // ── Lake ─────────────────────────────────────────────────────────────────
 
+    // ── Water (#464) — the lake's traveling wave is a pure function of (x,z,t) ──
+    /** Pure traveling-wave height for a lake cell at (x,z) at time t (metres).
+     *  #464: water must NEVER read as frozen — this phase advances every frame
+     *  in every season; the winter hardening gate asserts it. */
+    public static float lakeWaveHeight(float x, float z, float time) {
+        return 0.055f * (float) Math.cos(x * 0.22f + time * 1.6f)
+             + 0.045f * (float) Math.cos(z * 0.30f - time * 1.2f)
+             + 0.030f * (float) Math.sin((x + z) * 0.22f + time * 0.8f);
+    }
+
+    /** #464 documented cap: FrostBlock's luma lift on the water must stay at or
+     *  below this (FrostBlock.FROST_LIFT = 0.040), and the wave's peak-to-trough
+     *  must exceed the lift so the motion still reads through the frost. */
+    public static final float WATER_FROST_LIFT_CAP = 0.040f;
+
     private void renderLake(Renderer r, float floorY, float time) {
         // STEP 95v8: the lake's night-purple look was calibrated in v7 under
         // the HOME light with its own draw-level night math (albedo drop,
@@ -444,9 +548,7 @@ public class OutsideWorld {
                 // traveling wave family. STEP 94v3: medium swell ±0.14 — the
                 // v2 ±0.20 exposed glowing side walls as green seams between
                 // cells at grazing night light.
-                float h = 0.055f * (float) Math.cos(wx * 0.22f + time * 1.6f)
-                        + 0.045f * (float) Math.cos(wz * 0.30f - time * 1.2f)
-                        + 0.030f * (float) Math.sin((wx + wz) * 0.22f + time * 0.8f);
+                float h = lakeWaveHeight(wx, wz, time);
                 // Shallow-water damping: the swell tapers to 15% over the
                 // outer quarter of the lake — rim cells stay near waterline
                 // level (no wave walls against the sand berm; real
@@ -1112,6 +1214,7 @@ public class OutsideWorld {
             new Vector3f(0.06f, 0.06f, 0.06f), 1.0f, 0.85f, 0.4f);
         int winTex = night ? Renderer.TEX_NEON_AMBER : Renderer.TEX_NEON_CYAN;
         r.drawCube(new Vector3f(hx + 1.5f, floorY + 1.8f, hz - d / 2f - 0.05f), new Vector3f(0.9f, 0.9f, 0.05f), winTex);
+        furnishHouse(r, hx, floorY, hz, night, h, w, d); // #465: no empty houses
     }
 
     private void renderTownTeleporter(Renderer r, float cx, float floorY, float cz, float time) {

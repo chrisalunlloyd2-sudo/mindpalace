@@ -24,6 +24,10 @@ Output path: --out, else env MP_WEATHER_FILE, else ~/.mindpalace/live_weather.js
 
     python scripts/weather_pull.py            # fetch and write
     python scripts/weather_pull.py --dry-run  # fetch and print, write nothing
+    python scripts/weather_pull.py --from-code 75  # offline: use this WMO code, no network
+
+Output protocol (cron watchdog): one stdout line only when the weather or intensity changed
+("WEATHER: ...") or the run failed ("WEATHER_ERR: ..."); silent otherwise.
 """
 
 import argparse
@@ -173,6 +177,15 @@ def write_atomic(path, text):
                 pass
 
 
+def read_state(path):
+    """(weather, intensity) of the file already there, or None."""
+    try:
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+        return d.get("weather"), d.get("intensity")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def default_out():
     env = os.environ.get("MP_WEATHER_FILE")
     if env and env.strip():
@@ -185,6 +198,7 @@ def run(argv=None, opener=urllib.request.urlopen, now=time.time):
     ap.add_argument("--out", help="output file (default: MP_WEATHER_FILE or ~/.mindpalace/live_weather.json)")
     ap.add_argument("--location", help="location json (default: ~/.mindpalace/weather_location.json, else live IP lookup)")
     ap.add_argument("--dry-run", action="store_true", help="print the record, write nothing")
+    ap.add_argument("--from-code", type=int, help="offline: use this WMO weather code")
     a = ap.parse_args(argv)
     def log(msg):
         if not a.dry_run:
@@ -192,22 +206,32 @@ def run(argv=None, opener=urllib.request.urlopen, now=time.time):
 
     log("START")
     try:
-        lat, lon = load_location(a.location, opener)
-        text = encode(build_record(fetch_current(lat, lon, opener), now()))
+        if a.from_code is None:
+            lat, lon = load_location(a.location, opener)
+            current = fetch_current(lat, lon, opener)
+        else:
+            current = {"weather_code": a.from_code}
+        record = build_record(current, now())
+        text = encode(record)
         if a.dry_run:
             print(text)
         else:
+            before = read_state(a.out or default_out())
             write_atomic(a.out or default_out(), text)
+            if before != (record["weather"], record["intensity"]):
+                print(f"WEATHER: {record['weather']} intensity={record['intensity']:.2f}")
     except OSError as e:  # write failure: report it like any other failure
         e = PullError(f"write failed: {e}")
         if sys.stderr is not None:
             print(f"[weather_pull] {e}", file=sys.stderr)
         log(f"FAIL {e}")
+        print(f"WEATHER_ERR: {e}")
         return 1
     except PullError as e:
         if sys.stderr is not None:  # pythonw (the scheduled task) has no stderr
             print(f"[weather_pull] {e} (existing file left untouched)", file=sys.stderr)
         log(f"FAIL {e}")
+        print(f"WEATHER_ERR: {e}")
         return 1
     log("OK " + text)
     return 0

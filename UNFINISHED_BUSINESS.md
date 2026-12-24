@@ -138,23 +138,28 @@ variant: scripts/feedback_digest.py). No action owed for the morning digest.
           but "No networking" is no longer true.
 
 ═══════════════════════════════════════════════════════════════════════
-11. USB BACKUP — PARTIAL: plain cp -ru mirror only; #186's encryption +
-    restore-test requirements OPEN (unmerged draft PR #218 has the
-    AES-256-GCM + restoreTest() design)
+11. USB BACKUP — DONE 2026-12-24: self-sustaining dev-backup mirror +
+    deterministic restore test (#456); encryption-at-rest ACCEPTED GAP
 ═══════════════════════════════════════════════════════════════════════
-[DONE]    backup-to-usb.sh (repo root) backs up AIGEN_SYS (repos/KG/dashboards),
-          databases (keyword/kg/code), hermes config/scripts/skills + cron_logs,
-          Desktop task lists; idempotent cp -ru, bails cleanly if D: absent,
-          stamps LAST_BACKUP.txt. Chat logs covered by AIGEN_SYS copy + the
-          separate private chat-logs repo push (section 6).
-[MISSING] Ledger + keys encrypted at rest — backup-to-usb.sh is a plain
-          `cp -ru` mirror, no encryption (#186 body requirement).
-[MISSING] Restore test — never executed (#186 body requirement). Unmerged
-          draft PR #218 (`backup/OffsiteBackup.java`, AES-256-GCM + PBKDF2,
-          `restoreTest()` round-trip) has a real implementation but nothing
-          calls it from the game and its selftest check has never been run
-          on GL hardware. Either finish/merge #218 or accept the gap
-          explicitly — #186 stays OPEN either way.
+[DONE]    backup-to-usb.sh (repo root) backs up the LOCAL-ONLY state to D: —
+          AIGEN_SYS (minus repos' .git), databases, hermes config/skills/cron,
+          cron_logs, Desktop; robocopy /XO merge-only. Rebuilt 2026-12-24
+          (8ae1aa8): deterministic prune-of-derivations runs FIRST each time
+          (USB db .bak, old full snapshots, legacy binaries, hermes
+          node/git/hermes-agent/cache/lsp) so the 32 GB stick no longer fills
+          (was 40 FATAL skips / 3 completes); the same classes are excluded
+          from the mirror; current local-only state is never pruned.
+[DONE]    Restore test (#456, #186 requirement): scripts/usb_restore_test.py
+          runs as stage 5 of every backup — critical files present + readable,
+          first+last 1MiB chunk hashes, sqlite magic + quick_check (<=64 MB),
+          5 sample files actually copied back off the stick + sha256 compare;
+          RED marks the run FAILED. 6 tests (scripts/test_usb_restore_test.py),
+          wired into local_ci.sh py-tests.
+[ACCEPTED GAP] Encryption at rest — decided 2026-12-24: the stick stays a
+          plaintext mirror. PR #218's in-game Java OffsiteBackup design is
+          misplaced (the backup is a Git-Bash/robocopy pipeline, the game
+          never runs backups) and is NOT merged. Re-open only if the stick
+          leaves the machine unattended with the data on it.
 
 ═══════════════════════════════════════════════════════════════════════
 12. OUTSIDE WORLD / PHASE F-G — SHIPPED (Phase F reconciled 2026-11-05, #307; Phase G since 2026-10-18)
