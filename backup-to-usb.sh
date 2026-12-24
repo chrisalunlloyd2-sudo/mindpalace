@@ -1,5 +1,15 @@
 #!/usr/bin/env bash
-# backup-to-usb.sh — mirror the critical AIGEN_SYS state to the USB drive (D:).
+# backup-to-usb.sh — the DEV BACKUP: mirror everything that CANNOT be backed up
+# online (local-only state: databases, memory, skills/config/cron, reports,
+# sessions) onto the USB drive (D:). Anything re-creatable from GitHub/the
+# internet (git history, node, venv, installer sets) is excluded.
+#
+# 2026-12-24: deterministic self-sustaining automation — every run first prunes
+# the derived/redundant/rebuildable classes in a fixed order (db .bak, old
+# full snapshots, legacy installer sets, hermes installs, caches) before
+# copying; everything else (the actual local-only state) is never pruned.
+# No operator pruning step is needed any more (the 40 FATAL skips of
+# Nov-Dec 2026 were the mirror filling the 32 GB stick and giving up).
 #
 # Rebuilt 2026-11-20 (LIVE-4, task t_9bc9210e) after nightly cron timeouts:
 # on 2026-11-19/20 the pure-bash `cp -ru` stage-1 pass spent minutes per tree
@@ -34,11 +44,50 @@ if [ ! -d "/d" ] || ! df -h /d >/dev/null 2>&1; then
     exit 0
 fi
 
-# Free-space gate: bail cleanly with an explained skip when < 5MB free. The
-# drive is expected to be ~full; a merge-only mirror can't free space itself.
-FREE_KB=$(df -k /d | awk 'NR==2{print $4}')
+# ── Deterministic prune-of-derivations (2026-12-24, dev-backup redesign) ─────
+# The USB is 32 GB and the mirror is merge-only; before this the stick filled
+# and every nightly run skipped with "needs operator pruning" (40 FATAL skips,
+# 3 completes in the log). The backup now sustains itself: every run FIRST
+# removes the derived / redundant / rebuildable classes, unconditionally, in
+# this FIXED order (idempotent — absent = no-op). They are not part of the
+# "cannot be backed up online" set, so they never belong on the stick:
+#   1. db backups         $USB/C/AIGEN_SYS/db/backups      (source keeps its own .bak)
+#   2. old full snapshots $USB/C/AIGEN_SYS/backups/full_*  (pre-mirror snapshots)
+#   3. old installer sets $USB/binaries/*                  (legacy, not in the mirror scope)
+#   4. rebuildable hermes installs: node, git, hermes-agent (pip/npm/git reinstall)
+#   5. caches: hermes/cache, hermes/lsp
+# Everything else — databases, state.db/sessions, memory, skills, config, cron,
+# reports — is current local-only state and is NEVER pruned.
+free_kb() { df -k /d | awk 'NR==2{print $4}'; }
+
+prune_path() {  # prune_path <path> — delete one derived path, log the freed MB
+    local p="$1"
+    [ -e "$p" ] || return 0
+    local before after
+    before=$(free_kb)
+    rm -rf -- "$p" 2>/dev/null
+    after=$(free_kb)
+    if [ "$after" -gt "$before" ]; then
+        log "PRUNE $p (freed $(( (after - before) / 1024 )) MB)"
+    fi
+}
+
+prune_derived() {
+    prune_path "$USB/C/AIGEN_SYS/db/backups"
+    for d in "$USB/C/AIGEN_SYS/backups"/full_*; do [ -e "$d" ] && prune_path "$d"; done
+    for d in "$USB/binaries"/*/; do [ -d "$d" ] && prune_path "${d%/}"; done
+    for d in node git hermes-agent cache lsp; do
+        prune_path "$USB/C/AppData/Local/hermes/$d"
+    done
+    return 0
+}
+
+prune_derived
+
+# Post-prune gate: bail cleanly (explained skip) if the stick is still full.
+FREE_KB=$(free_kb)
 if [ "${FREE_KB:-0}" -lt 5120 ]; then
-    log "FATAL: D: effectively full (${FREE_KB}KB free) — merge-only mirror needs operator pruning; skipping backup (explained skip)"
+    log "FATAL: D: effectively full even after prune (${FREE_KB}KB free) — manual attention needed; skipping backup"
     exit 0
 fi
 
@@ -84,7 +133,8 @@ if [ -d "$AIG_SRC" ]; then
     stage "aigen (minus repos)" "$AIG_SRC" "$AIG_DST" \
         /XD repos .git node_modules __pycache__ \
             target worktrees dist venv .venv site-packages \
-        /XF "*.pyc" "*.tmp" "*.db-wal" "*.db-shm"
+            full_* "$(cygpath -w "$AIG_SRC/db/backups")" \
+        /XF "*.pyc" "*.tmp" "*.db-wal" "*.db-shm" "*.bak"
 fi
 
 # 2. repos: content only — .git and build/dependency dirs are excluded; the
@@ -97,12 +147,12 @@ if [ -d "$AIG_SRC/repos" ]; then
 fi
 
 # 3. Hermes config + scripts + skills (the agent's own brain) — exclude the
-#    bundled git toolchain (large binary blob), caches and audio_cache.
+#    bundled/rebuildable installs (node, git, hermes-agent), caches and audio_cache.
 HERM_SRC="$SRC_HOME/AppData/Local/hermes"
 HERM_DST="$USB/C/AppData/Local/hermes"
 if [ -d "$HERM_SRC" ]; then
     stage "hermes" "$HERM_SRC" "$HERM_DST" \
-        /XD git git-cache __pycache__ audio_cache .git \
+        /XD git git-cache node hermes-agent cache lsp __pycache__ audio_cache .git \
         /XF "*.pyc" "*.tmp" "*.log" "*.wav" "*.db-wal" "*.db-shm"
 fi
 
