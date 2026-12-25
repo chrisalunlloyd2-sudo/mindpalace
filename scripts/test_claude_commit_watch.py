@@ -395,6 +395,16 @@ class ClaudeCommitWatchTests(unittest.TestCase):
             import inspect
             self.assertIn("0o600", inspect.getsource(ccw.load_redaction_key))
 
+    def test_redaction_key_whitespace_edge_bytes_survive_reload(self):
+        """Regression: a key whose first/last byte is whitespace (0x0a/0x20)
+        must reload byte-identical (a .strip() on read shrank ~5% of keys and
+        made pseudonyms drift — the flaky redaction-key failure of 2026-12-24)."""
+        self.memory.mkdir(parents=True, exist_ok=True)
+        key = b"\n" + b"K" * 30 + b" "
+        (self.memory / ".redaction_key").write_bytes(key)
+        self.assertEqual(key, ccw.load_redaction_key(self.memory))
+        self.assertEqual(key, ccw.load_redaction_key(self.memory))
+
     # ── pull requests: where the agent work actually lives ──────────────
     def test_pr_commit_is_harvested_even_when_not_on_default_branch(self):
         sha = "a" * 40

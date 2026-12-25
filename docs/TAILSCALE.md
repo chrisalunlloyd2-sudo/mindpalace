@@ -42,14 +42,14 @@ rights. Numbering matches plan
 | 16 | **Outside-world subnet router** | Phase G: expose a LAN device (printer, sensors, home server) as an "outside world" room. |
 | 17 | **Exit node for the Tree-of-Knowledge crawler** | The web crawler leaves through a chosen exit node; rate limiting + clean IP, catalogued by Squigly. |
 | 18 | **Tailnet lock + device approval as anti-cheat** | Only approved devices can vote/build; a rogue node cannot join the quorum. |
-| 19 | **MagicDNS room addresses** | Rooms/worlds get stable names via `MagicDns.fqdn()` (`palace.tailnet.ts.net/room/12`) — shareable deep links. |
+| 19 | **MagicDNS room addresses** | Rooms/worlds get stable names via `MagicDns.fqdn()` (`palace.<your-tailnet>.ts.net/room/12`) — shareable deep links. |
 | 20 | **Tailnet-per-world isolation** | Each world (or community hive) is its own tailnet/tag set: invite by auth key, clean isolation (Headscale-compatible). |
 
 ## Current state (verified 2026-11-19)
 
 - Tailscale installed and logged in on this machine
-  (`desktop-46k80qd` = `100.77.137.74`); hub node `viper-main`
-  (`100.126.6.101`) online — the plan's 2026-09-30 "not installed" finding
+  (`<machine-name>` = `100.x.y.z`); hub node `<hub-node-name>`
+  (`100.x.y.z`) online — the plan's 2026-09-30 "not installed" finding
   is resolved.
 - Shipped code: the reusable foundation above (selftest check
   `tailscale foundation`), the ContextBroadcaster (tailnet-bound,

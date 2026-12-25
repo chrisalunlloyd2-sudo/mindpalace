@@ -66,7 +66,9 @@ for p in python python3; do
   command -v "$p" >/dev/null 2>&1 && "$p" -m pytest --version >/dev/null 2>&1 && { PYTEST="$p"; break; }
 done
 if [ -n "$PYTEST" ]; then
-  step "py-tests" "$PYTEST" -m pytest -q scripts/test_card_hygiene.py scripts/test_check_model_pins.py scripts/test_check_ollama_capacity.py scripts/test_claude_commit_watch.py scripts/test_outbound_gate.py scripts/test_extend_changelog.py scripts/test_weather_pull.py scripts/test_usb_restore_test.py
+  step "py-tests" "$PYTEST" -m pytest -q scripts/test_card_hygiene.py scripts/test_check_model_pins.py scripts/test_check_ollama_capacity.py scripts/test_claude_commit_watch.py scripts/test_outbound_gate.py scripts/test_extend_changelog.py scripts/test_weather_pull.py scripts/test_usb_restore_test.py scripts/test_secret_sweep.py
+  # 4c. secret sweep (#472): committed docs/reports must carry no secrets/topology
+  step "secret-sweep" "$PYTEST" scripts/secret_sweep.py
 else
   say "FAIL py-tests (no interpreter with pytest found — install pytest)"
   FAILED+=("py-tests")

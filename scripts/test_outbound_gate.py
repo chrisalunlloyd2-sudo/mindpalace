@@ -498,5 +498,51 @@ class ApprovalTests(unittest.TestCase):
                 os.environ.pop("MINDPALACE_BUMP_JOURNAL", None)
 
 
+class PrivateRepoTaintTests(unittest.TestCase):
+    """#472: private-repo names learned from the scanner are blockers."""
+
+    def setUp(self):
+        self._saved = os.environ.pop("MINDPALACE_PRIVATE_REPOS", None)
+
+    def tearDown(self):
+        if self._saved is not None:
+            os.environ["MINDPALACE_PRIVATE_REPOS"] = self._saved
+        else:
+            os.environ.pop("MINDPALACE_PRIVATE_REPOS", None)
+
+    def _hits(self, body, subject="hello", to="a@b.co"):
+        return [f for f in scan_body(body, subject, to) if f["rule"] == "private-repo-name"]
+
+    def test_private_name_blocked_when_learned(self):
+        os.environ["MINDPALACE_PRIVATE_REPOS"] = "secret-engine, vault-ops"
+        hits = self._hits("We should ship the secret-engine fix next week.")
+        self.assertEqual(1, len(hits))
+        self.assertEqual("private_repo", hits[0]["category"])
+        self.assertEqual("blocker", hits[0]["severity"])
+        self.assertEqual(1, hits[0]["line"])
+
+    def test_subject_also_scanned(self):
+        os.environ["MINDPALACE_PRIVATE_REPOS"] = "vault-ops"
+        self.assertEqual(1, len(self._hits("clean body prose here", subject="about vault-ops")))
+
+    def test_no_names_no_block(self):
+        os.environ.pop("MINDPALACE_PRIVATE_REPOS", None)
+        self.assertEqual([], self._hits("We should ship the secret-engine fix next week."))
+
+    def test_partial_word_not_matched(self):
+        os.environ["MINDPALACE_PRIVATE_REPOS"] = "vault"
+        self.assertEqual([], self._hits("the vaulting horse is fine"))
+
+    def test_json_source_private_only_case_insensitive(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "sweep.json"
+            p.write_text('{"items":[{"repo":"Ghost-Private","private":true},'
+                         '{"repo":"public-one","private":false}]}', encoding="utf-8")
+            os.environ["MINDPALACE_PRIVATE_REPOS"] = str(p)
+            self.assertEqual(1, len(self._hits("see Ghost-Private notes")))
+            self.assertEqual([], self._hits("see public-one notes"))
+
+
 if __name__ == "__main__":
     unittest.main()

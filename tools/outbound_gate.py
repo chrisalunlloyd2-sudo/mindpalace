@@ -189,6 +189,14 @@ def scan_body(body: str, subject: str = "", to: str = ""):
     findings += _findings_for_patterns(body, HIGH_ENTROPY_PATTERNS, "high_entropy", "blocker")
     findings += _findings_for_patterns(body, OVERRIDE_PATTERNS, "override", "blocker")
     findings += _findings_for_patterns(body, NETWORK_SOLICITATION_PATTERNS, "network_recon", "blocker")
+    # #472: private-repo names learned from the scanner are blocked in body+subject.
+    text = body + "\n" + subject
+    for name in private_repo_names():
+        m = re.search(r"(?<![A-Za-z0-9_-])" + re.escape(name) + r"(?![A-Za-z0-9_-])", text, re.I)
+        if m:
+            findings.append({"category": "private_repo", "severity": "blocker",
+                             "rule": "private-repo-name", "line": _line_of(body, m.start()),
+                             "preview": _redact(m.group(0)), "length": len(m.group(0))})
     findings += _entropy_tokens(body)
     findings += _findings_for_patterns(body, WARNING_PATTERNS, "advisory", "warning")
 
@@ -223,6 +231,46 @@ def scan_body(body: str, subject: str = "", to: str = ""):
 
 APPROVALS_ENV = "MINDPALACE_OUTREACH_APPROVALS"
 DEFAULT_APPROVALS = Path("config/outreach_approvals.json")
+
+# Private-repo taint (#472): names learned from the scanner (repo_sweep) must
+# never appear in an outbound body. Sources, first non-empty wins:
+#   env MINDPALACE_PRIVATE_REPOS = "name1, name2" or a path to a JSON file,
+#   config/private_repos.json, the game's repo_sweep latest.json (private:true).
+PRIVATE_REPOS_ENV = "MINDPALACE_PRIVATE_REPOS"
+CONFIG_PRIVATE_REPOS = Path("config/private_repos.json")
+DEFAULT_PRIVATE_REPOS_JSON = Path(
+    r"C:/Users/viper/AIGEN_SYS/mindpalace_memory/repo_sweep/latest.json")
+
+
+def _private_names_from_json(path):
+    try:
+        d = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    items = d.get("items") or d.get("repos") or d.get("private_repos") or [] if isinstance(d, dict) else d
+    out = []
+    for it in items if isinstance(items, list) else []:
+        if isinstance(it, str):
+            out.append(it)
+        elif isinstance(it, dict) and it.get("private"):
+            n = it.get("repo") or it.get("name")
+            if n:
+                out.append(n)
+    return out
+
+
+def private_repo_names():
+    """Lower-cased private repo names (>=3 chars); [] = nothing learned (no-op)."""
+    raw = (os.environ.get(PRIVATE_REPOS_ENV) or "").strip()
+    names = []
+    if raw:
+        names = (_private_names_from_json(raw) if (os.sep in raw or raw.endswith(".json"))
+                 else [x.strip() for x in raw.split(",") if x.strip()])
+    if not names:
+        names = _private_names_from_json(CONFIG_PRIVATE_REPOS)
+    if not names:
+        names = _private_names_from_json(DEFAULT_PRIVATE_REPOS_JSON)
+    return sorted({n.lower() for n in names if isinstance(n, str) and len(n) >= 3})
 
 
 def approvals_path():

@@ -332,7 +332,9 @@ def load_redaction_key(memory_dir: Path) -> bytes:
     key_path = memory_dir / ".redaction_key"
     try:
         if key_path.is_file():
-            data = key_path.read_bytes().strip()
+            # binary key: never .strip() — edge bytes like 0x20/0x0a are legit
+            # key material (~5% of random keys would lose a byte on reload)
+            data = key_path.read_bytes()
             if data:
                 return data
         key_path.parent.mkdir(parents=True, exist_ok=True)
