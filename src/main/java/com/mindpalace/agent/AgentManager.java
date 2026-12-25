@@ -457,17 +457,24 @@ public class AgentManager {
         if (writeRulesApply() && !AgentWriteRules.checkRepo(repo).allowed()) return 0;
         int raised = 0;
         for (String topic : approvedTopics) {
+            String title = "Agent proposal: " + topic;
+            String body = "Autonomously raised by the SLM agent swarm (quorum-approved topic).\n\n"
+                + "Topic: " + topic + "\n"
+                + "Source: lexical bridge → quorum vote → issue stream.\n"
+                + "This issue is ADD-ONLY: it will never be closed or deleted by the agents.";
+            // #472: public channel guard — free-form topic text must not name a
+            // private repo (the guard's name set is refreshed by the room scan).
+            if (!com.mindpalace.github.PublicChannelGuard.allows(title + "\n" + body)) {
+                log("[AgentManager] suppressed topic naming a private repo (PublicChannelGuard); "
+                    + "scrubbed: " + com.mindpalace.github.PublicChannelGuard.scrub(
+                        topic, com.mindpalace.github.PublicChannelGuard.privateRepos()));
+                continue;
+            }
             // #103 (F7): each topic is raised AT MOST ONCE, ever (raised-once
             // ledger, checked before the API hit — pacing failures don't burn
             // the topic).
             if (!raisedTopics.add(topic)) continue;
-            int n = issueStream.raise(repo,
-                "Agent proposal: " + topic,
-                "Autonomously raised by the SLM agent swarm (quorum-approved topic).\n\n"
-                + "Topic: " + topic + "\n"
-                + "Source: lexical bridge → quorum vote → issue stream.\n"
-                + "This issue is ADD-ONLY: it will never be closed or deleted by the agents.",
-                "agent-proposal", "quorum-approved");
+            int n = issueStream.raise(repo, title, body, "agent-proposal", "quorum-approved");
             if (n > 0) {
                 raised++;
                 log("[AgentManager] raised issue #" + n + " on " + repo + ": " + topic);

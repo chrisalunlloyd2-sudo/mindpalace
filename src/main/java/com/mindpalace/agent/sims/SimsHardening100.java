@@ -2249,6 +2249,25 @@ public final class SimsHardening100 {
             } catch (Exception e) { return false; }
         }));
 
+        cs.add(new Case("guard.publicChannelRefusesPrivateRepo", () -> {
+            // #472: text naming a private repo is refused for public sinks;
+            // public-only text passes; whole-word boundaries hold; scrub redacts.
+            try {
+                java.util.Set<String> priv = java.util.Set.of("ghost-private", "vault-ops");
+                boolean blocks = !com.mindpalace.github.PublicChannelGuard.allows(
+                    "Dedupe: ghost-private/src/A.java ~ public-one/B.java", priv);
+                boolean passes = com.mindpalace.github.PublicChannelGuard.allows(
+                    "Dedupe: public-one/src/A.java ~ public-two/B.java", priv);
+                boolean boundary = com.mindpalace.github.PublicChannelGuard.allows(
+                    "the vaulting horse is fine", priv);
+                String scrubbed = com.mindpalace.github.PublicChannelGuard.scrub(
+                    "see Ghost-Private/src/a.java", priv);
+                boolean redacted = scrubbed.contains(com.mindpalace.github.PublicChannelGuard.REDACTED)
+                    && !scrubbed.toLowerCase(java.util.Locale.ROOT).contains("ghost-private");
+                return blocks && passes && boundary && redacted;
+            } catch (Exception e) { return false; }
+        }));
+
         return cs;
     }
 }

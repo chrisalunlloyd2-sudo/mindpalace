@@ -132,6 +132,9 @@ public class GameEngine {
     private double controlPollTimer = 0;   // throttles the genome control-file poll
     private double refreshTimer = 0.0;
     private static final double EVOLVE_INTERVAL = 30.0; // seconds per tick
+    /** #472: private repo names from the room scan — feeds PublicChannelGuard. */
+    private static final java.util.Set<String> PRIVATE_GUARD_NAMES =
+        java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final int EVOLVE_GENERATIONS_PER_TICK = 8; // GA loop iterations per tick
     private static final double REFRESH_INTERVAL = 120.0; // seconds between population refreshes
     private static final int REFRESH_COUNT = 3; // random newcomers per refresh
@@ -2393,7 +2396,10 @@ public class GameEngine {
                 for (Room room : world.getRooms()) {
                     String rn = room.getRepoName();
                     if (rn != null && !"mansion".equals(rn)) repos.add(rn);
+                    // #472: teach the public-channel guard which repos are private
+                    if (rn != null && room.isPrivate()) PRIVATE_GUARD_NAMES.add(rn);
                 }
+                com.mindpalace.github.PublicChannelGuard.setPrivateRepos(PRIVATE_GUARD_NAMES);
                 if (repos.isEmpty()) {
                     System.out.println("[DedupeSentinel] no mapped repos — scan skipped");
                     return;
@@ -2458,6 +2464,13 @@ public class GameEngine {
                         + ". Consider extracting a shared utility instead of "
                         + "maintaining two copies (the #96/#97 class of bug). "
                         + "Add-only report by the in-engine dedupe sentinel.";
+                    // #472: a public issue must never name a private repo (name, path or
+                    // signature all carry it) — refuse before the API call.
+                    if (!com.mindpalace.github.PublicChannelGuard.allows(title + "\n" + body)) {
+                        System.out.println("[DedupeSentinel] suppressed public raise: names a private repo"
+                            + " (PublicChannelGuard)");
+                        continue;
+                    }
                     int num = stream.raise(p.repoA(), title, body, "dedupe");
                     System.out.println("[DedupeSentinel] raise → " + num
                         + " (" + title + ")");

@@ -11,6 +11,8 @@ and B is private, private-repo-derived text lands in a public issue, and the Jav
 `tools/outbound_gate.py`. Every other route is read-only / local / already gated, with the exceptions
 noted as Gaps below (private repo visibility of `mindpalace-chat-logs` is UNKNOWN offline).
 
+**UPDATE 2026-12-24 (landed after this audit):** route 8 is guarded — `github/PublicChannelGuard.java` (deny-by-default private-name refusal, whole-word, case-insensitive; `scrub()` redacts to `[private-repo]`). The dedupe scan refreshes the guard from room privacy (`GameEngine.java` PRIVATE_GUARD_NAMES + `setPrivateRepos`) and skips any raise whose title/body names a private repo; `AgentManager.raiseApprovedTopics` refuses topics the same way. Hardening gate: `guard.publicChannelRefusesPrivateRepo` (SimsHardening100). The table below is the pre-fix audit record. Still open: chat-log sync visibility (route 9) and the `config/private_repos.json` learning source.
+
 ## Route table
 
 | # | Route | Source (file:line) | Touches private repos? (how) | Public sink? (what leaves the machine) | Current verdict | Guard needed |
