@@ -140,7 +140,7 @@ log "sweep: zero java procs confirmed"
 # ── 3. build ──────────────────────────────────────────────────────────
 log "build: mvn clean package (skip tests)"
 export JAVA_HOME
-if ! timeout 300 cmd.exe /c "$MVN -q -DskipTests clean package" > "$LOGDIR/build.log" 2>&1; then
+if ! MSYS_NO_PATHCONV=1 timeout 300 cmd.exe /c "$MVN -q -DskipTests clean package" > "$LOGDIR/build.log" 2>&1; then
   tail -15 "$LOGDIR/build.log"; revert_versions
   die "build failed — version edits reverted"
 fi
