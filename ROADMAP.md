@@ -108,8 +108,9 @@ phase (v1.1.0-beta1 is live).
 - [x] Repo images reach the wall posters (RoomPopulator.java:83-84 picks the repo's
       first image file → WorldBuilder.getPosterTexture lazy async decode + cache,
       language-diagram fallback — #349)
-- [ ] Pull directly from the remote (network download) — current path reads the
-      working copy of the GitHub clone when RepoMapper localPath exists
+- [x] Pull directly from the remote (network download) — SHIPPED 1806d0a: rooms
+      with no local image get the repo's GitHub social-preview PNG (not a file from
+      the repo), fetched once by PosterFetcher and cached on disk
 - [x] Advanced 3D texture mapping (avoid the usual 3D texture distortion) —
       SHIPPED #449: WorldBuilder.fitPosterQuad letterbox-fits the drawn quad to
       the SOURCE image's aspect ratio inside the 1.9x0.6 slot (no squash/stretch;
@@ -208,7 +209,9 @@ never re-derive the invariants. Bind, never Funnel; no cloud inference.
 - [ ] Telemetry: sample every few minutes, silent when good
 - [ ] Performance: fastmem single-shot calls, one inference at a time, chat handoff between models
 - [ ] Per-turn LoRA/KG/KV-affine updates (pick a strong algorithm — e.g. PPO or GRPO)
-- [ ] Never-make-code-twice / never-make-mistakes-twice tree DBs
+- [ ] Never-make-code-twice / never-make-mistakes-twice tree DBs — partial: the
+      code half is live (MemoryManager.recordCode, flat SQLite table); the mistakes
+      half has a table and methods (recordMistake, lookupFix) with no callers
 - [ ] Tree of Knowledge: Google webcrawl (Qwen 3B + cross-correlation RNNs), catalogued by Squigly (worm agent)
 
 ---
