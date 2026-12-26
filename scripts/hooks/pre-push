@@ -1,0 +1,16 @@
+#!/bin/sh
+# Refuse a push whose commits carry a secret or a tailnet address (#472).
+#
+# Turn on, once per clone (covers every worktree of it). Use the full path of the
+# main checkout: a relative path is silently ignored in worktrees without this file.
+#   git config core.hooksPath "<main checkout>/scripts/hooks"
+# Turn off:         git config --unset core.hooksPath
+# Skip for 1 push:  git push --no-verify
+sweep="$(cd "$(dirname "$0")/.." && pwd)/secret_sweep.py"
+for py in python3 python py; do
+  if "$py" -c "" >/dev/null 2>&1; then
+    exec "$py" "$sweep" --push "$1"
+  fi
+done
+echo "pre-push: PUSH BLOCKED, no working python to run the secret sweep" >&2
+exit 1
