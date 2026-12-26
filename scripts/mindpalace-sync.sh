@@ -4,6 +4,7 @@
 # the game) when there are actual source changes to ship.
 set -u
 REPO="/c/Users/viper/AIGEN_SYS/repos/mindpalace"
+. "$(dirname "${BASH_SOURCE[0]}")/game_pids.sh"
 JAVA_HOME="C:/Program Files/Java/jdk-17"
 M2_HOME="C:/ProgramData/chocolatey/lib/maven/apache-maven-3.9.16"
 RELEASE_ID="372054705"
@@ -199,9 +200,7 @@ fi
     # taskkill flags are SINGLE-slash (see step-4 note below): `//F //PID`
     # reaches Windows literally and fails with "Invalid argument" (silently,
     # stderr discarded) — a javaw survivor keeps holding the jar open.
-    for img in java.exe javaw.exe; do
-        wmic process where "name='$img'" get processid 2>/dev/null | grep -E "[0-9]" | while read p; do taskkill /F /PID $p 2>/dev/null; done
-    done
+    mindpalace_kill || { echo "mindpalace-sync: cannot list processes — not rebuilding"; exit 1; }
 sleep 2
 BUILD_OUT=$("$JAVA_HOME/bin/java" -cp "$M2_HOME/boot/plexus-classworlds-2.11.0.jar" \
   "-Dclassworlds.conf=$M2_HOME/bin/m2.conf" \
