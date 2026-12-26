@@ -31,6 +31,7 @@
 # bumped on phase completion; the exe goes on GitHub Releases on green.
 set -uo pipefail
 
+. "$(dirname "${BASH_SOURCE[0]}")/game_pids.sh"
 MODE="${1:?usage: release_phase.sh --dry-run|--rehearse|--cut [VER]}"
 VER="${2:-}"
 
@@ -120,23 +121,18 @@ grep -q "<version>$VER</version>" pom.xml || { revert_versions; die "pom bump fa
 
 # ── 2b. sweep game processes (MP invariant: ONE game, never run the locked
 #        live jar copy for gates; gates run the fresh target jar) ───────
+# Only the count may reach stdout: callers compare it with "0".
 sweep_java() {
-  tasklist | grep -iE "^java(w)?\.exe" | awk '{print $2}' | while read -r pid; do
-    log "sweep: killing java pid $pid"
-    taskkill /PID "$pid" /F >/dev/null 2>&1 || true
-  done
+  mindpalace_kill | sed "s/^/sweep: stopped game pid /" >&2
   # PID row vanishes from tasklist before the process fully tears down, so a
   # single pass can still race and count a dying proc (first rehearsal died
   # here right after killing 4772). KILL TWICE, then judge.
   sleep 3
-  tasklist | grep -iE "^java(w)?\.exe" | awk '{print $2}' | while read -r pid; do
-    log "sweep: second pass — killing java pid $pid"
-    taskkill /PID "$pid" /F >/dev/null 2>&1 || true
-  done
+  mindpalace_kill | sed "s/^/sweep: second pass, stopped game pid /" >&2
   sleep 3
-  tasklist | grep -icE "^java(w)?\.exe" || true
+  mindpalace_count
 }
-log "sweep: killing ALL java/javaw (ONE-game invariant)"
+log "sweep: stopping MindPalace processes (ONE-game invariant)"
 LEFT=$(sweep_java)
 [ "$LEFT" = "0" ] || { revert_versions; die "sweep failed — $LEFT java procs still alive (version edits reverted)"; }
 log "sweep: zero java procs confirmed"
@@ -228,7 +224,7 @@ JAVA_HOME="$JAVA_HOME" nohup "$JAVA_HOME/bin/javaw.exe" $GAME_JAVA_FLAGS -jar mi
     >> "$REPO/game_console.log" 2>&1 &
 disown
 sleep 8
-GAME_PID=$(tasklist | grep -iE "^javaw\.exe" | awk '{print $2}' | head -1)
+GAME_PID=$(mindpalace_pids | head -1)
 [ -n "$GAME_PID" ] || { revert_versions; die "relaunch failed — no javaw after launch"; }
 log "relaunch: ONE game running (pid $GAME_PID, live jar → $VER)"
 

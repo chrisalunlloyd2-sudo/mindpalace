@@ -18,6 +18,7 @@
 # step is resumable — rerun after fixing; nothing is done twice.
 set -uo pipefail
 
+. "$(dirname "${BASH_SOURCE[0]}")/game_pids.sh"
 H_ID="${1:?usage: cascade_dev.sh H01 (from HYPOTHESES_50.md)}"
 REPO="/c/Users/viper/AIGEN_SYS/repos/mindpalace"
 JAVA="C:/Program Files/Java/jdk-17/bin/java"
@@ -31,10 +32,8 @@ log() { printf '[cascade %s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 
 # ── 1. one-game guard ────────────────────────────────────────────────
 log "guard: sweeping orphan game processes"
-tasklist | grep -iE "^java(w)?\.exe" | awk '{print $2}' | while read -r pid; do
-  log "guard: killing orphan java pid $pid"
-  taskkill /PID "$pid" /F >/dev/null 2>&1 || true
-done
+KILLED=$(mindpalace_kill) || { log "guard: cannot list processes"; exit 1; }
+for pid in $KILLED; do log "guard: stopped game pid $pid"; done
 
 # ── 2. freeze live jar ──────────────────────────────────────────────
 log "freeze: refreshing mindpalace-live.jar from target (after build we re-copy)"
@@ -59,10 +58,10 @@ LIVE_JAR=$(ls target/mindpalace-*.jar 2>/dev/null | grep -vE 'original-|-shaded'
 # 386: never cp over a LIVE jar — the running JVM wedges (NoClassDefFoundError
 # #385; classloader freeze 2026-11-10). sweep again right before the copy and
 # verify dark, mirroring release_phase.sh 6b / deploy guard.
-ORPHAN=$(tasklist | grep -iE "^java(w)?\.exe" | awk '{print $2}' | tr '\n' ' ' | sed 's/ $//')
-[ -n "$ORPHAN" ] && { log "re-sweep before jar copy: killing $ORPHAN"; for pid in $ORPHAN; do taskkill /PID "$pid" /F >/dev/null 2>&1 || true; done; sleep 2; }
-STILL=$(tasklist | grep -icE "^java(w)?\.exe" || true)
-[ "$STILL" = "0" ] || { log "java still alive after sweep ($STILL) — NOT copying jar over a live JVM"; exit 1; }
+ORPHAN=$(mindpalace_kill | tr '\n' ' ')
+[ -n "$ORPHAN" ] && { log "re-sweep before jar copy: stopped $ORPHAN"; sleep 2; }
+STILL=$(mindpalace_count)
+[ "$STILL" = "0" ] || { log "MindPalace still alive after sweep ($STILL) — NOT copying jar over a live JVM"; exit 1; }
 cp -f "$LIVE_JAR" mindpalace-live.jar
 if ! timeout 110 python scripts/test_bot.py --run-selftest; then
   log "SELFTEST FAILED — JSON evidence in target/selftest_result.json"
