@@ -31,8 +31,9 @@ system — the world is running right now, most hours of most days.
    geometry or particle systems, unless a task says otherwise.
 6. **ONE game open at a time — the user's emphatic rule.** Before launching
    the game (or any java/javaw), sweep every existing java process first
-   (`tasklist | grep -iE java`); kill strays with single-slash taskkill
-   (`taskkill /F /PID <pid>` — never `//F`). Never assume a cron script
+   (`tasklist | grep -iE java`); kill strays with
+   `MSYS_NO_PATHCONV=1 taskkill /F /PID <pid>` or `taskkill //F //PID <pid>`
+   (a bare `/F` is rewritten; see the landmine below). Never assume a cron script
    guards this for you: 2026-09-30 two mindpalace-live.jar instances ran
    side-by-side for hours because a launch skipped the sweep. After any
    launch you perform, verify `tasklist` shows exactly ONE java process
@@ -129,7 +130,7 @@ prove the full pipeline is green without shipping, then `--cut` to publish.
 - **world/** — room/hallway generation: `WorldBuilder`, `RoomPopulator`,
   `RepoMapper`, `Room`, `Hallway`, `Book`, `FogOfWar`, `PortalTheme`
   (teleporter color pairing), `OutsideWorld`, `CorridorLayout`, `RoomLayout`,
-  `LegacyRepoClassifier`, `TimeClock`, `TimeMachine`, `RoomPreviewBank`
+  `LegacyRepoClassifier`, `TimeClock`, `TimeMachine`, `PosterFetcher` (wall posters: local cache plus CDN fetch), `RoomPreviewBank`
   (MP-008/#154: baked 256x256 interior previews for the portal sheet — one
   shared FBO, one room re-rendered per frame round-robin). Themed rooms:
   `TuringTape`, `RotorRoom`, `EnigmaPlugboard`, `BanburismusGauge`,
@@ -268,16 +269,15 @@ else — including the models above that the game actually depends on. Fixed
 2026-09-01 to keep everything installed. If you ever touch that function
 again, keep the allowlist matching reality, not a guess.
 
-## Known landmine: taskkill //flags (fixed 2026-09-30, stay aware)
-`taskkill //F //PID <pid>` DOES NOT WORK in this Git Bash — there is no
-MSYS-style `//`→`/` conversion here, so Windows receives literal `//F` and
-rejects it ("Invalid argument"), silently, whenever `2>/dev/null` swallows
-stderr. Consequence in `mindpalace-sync.sh`: the kill-before-rebuild loop
-never actually killed the game (a full 12:06 sync cycle left the old game
-running), and the pre-flight sweep never reaped stale javas. All kill sites
-now use single-slash `/F /PID` (commit 73f888a, proven: 12:12 cycle show
-`SUCCESS: terminated` before `clean package`). When adding Windows process
-management to a new script, use single-slash taskkill always.
+## Known landmine: taskkill flags in Git Bash (rechecked 2026-12-24)
+Git Bash rewrites a bare `/F` into a path, so `taskkill /F /PID <pid>` fails
+with "Invalid argument/option - 'F:/'", silently whenever `2>/dev/null` swallows
+stderr. Checked against a nonexistent PID in both the system bash and the
+Hermes-bundled bash. Two forms reach Windows intact:
+`MSYS_NO_PATHCONV=1 taskkill /F /PID <pid>` and `taskkill //F //PID <pid>`.
+An earlier note here (2026-09-30, commit 73f888a) said the opposite. Some
+scripts may still use the bare form: check a kill site before relying on it,
+and before repairing one, check what it would kill.
 
 ## Known race (fixed 2026-09-27, stay aware)
 `mindpalace-sync.sh` (no-agent, every 30 min) reaps stale java processes before

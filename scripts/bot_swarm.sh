@@ -5,7 +5,7 @@
 #   bash scripts/bot_swarm.sh launch    — one-game guard + launch the
 #                                          frozen live jar (NEVER the build
 #                                          target: hourly sync rebuilds it)
-#   bash scripts/bot_swarm.sh sweep      — kill every java game process
+#   bash scripts/bot_swarm.sh sweep      — stop every MindPalace game process
 #   bash scripts/bot_swarm.sh status     — alive? ram? jar frozen? scouts?
 #   bash scripts/bot_swarm.sh cycle      — one full recon pass:
 #                                          scout report + metrics + shot
@@ -16,6 +16,7 @@
 #   - ALWAYS run from the frozen copy (mindpalace-live.jar), because the
 #     hourly sync rebuilds target/ mid-game → silent freeze rule.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/game_pids.sh"
 
 REPO="/c/Users/viper/AIGEN_SYS/repos/mindpalace"
 JAVA="C:/Program Files/Java/jdk-17/bin/java"
@@ -25,17 +26,16 @@ LOG="$REPO/game_console.log"
 case "${1:-status}" in
 
   sweep)
-    tasklist | grep -iE "^java(w)?\.exe" | awk '{print $2}' | while read -r pid; do
-      echo "[swarm] killing orphan java pid $pid"
-      taskkill /PID "$pid" /F >/dev/null 2>&1 || true
-    done
-    echo "[swarm] sweep complete — no java game processes remain"
+    KILLED=$(mindpalace_kill) || { echo "[swarm] cannot list processes — nothing swept"; exit 1; }
+    for pid in $KILLED; do echo "[swarm] stopped game pid $pid"; done
+    sleep 2
+    echo "[swarm] sweep complete — MindPalace processes left: $(mindpalace_count)"
     ;;
 
   launch)
     # one-game guard
-    if tasklist | grep -qiE "^java(w)?\.exe"; then
-      echo "[swarm] game already running — refusing to double-launch (one-game rule)"
+    if [ "$(mindpalace_count)" != "0" ]; then
+      echo "[swarm] game already running (or process list unreadable) — refusing to double-launch (one-game rule)"
       exit 0
     fi
     if [ ! -f "$LIVE" ]; then
@@ -51,7 +51,7 @@ case "${1:-status}" in
     ;;
 
   status)
-    ALIVE=$(tasklist | grep -icE "^java(w)?\.exe" || true)
+    ALIVE=$(mindpalace_count)
     echo "[swarm] java game processes: $ALIVE"
     if [ -f "$LIVE" ]; then
       echo "[swarm] frozen jar: $(date -r "$LIVE" '+%Y-%m-%d %H:%M:%S')"

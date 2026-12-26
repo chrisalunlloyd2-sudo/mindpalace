@@ -307,6 +307,10 @@ class MainBumpRateTests(unittest.TestCase):
         self._td = tempfile.TemporaryDirectory()
         self.journal = Path(self._td.name) / "bump_journal.json"
         approvals = Path(self._td.name) / "approvals.json"
+        saved = os.environ.get("MINDPALACE_PRIVATE_REPOS")
+        self.addCleanup(lambda: os.environ.pop("MINDPALACE_PRIVATE_REPOS", None) if saved is None
+                        else os.environ.__setitem__("MINDPALACE_PRIVATE_REPOS", saved))
+        os.environ["MINDPALACE_PRIVATE_REPOS"] = "zz-fixture-private"
         os.environ["MINDPALACE_BUMP_JOURNAL"] = str(self.journal)
         os.environ["MINDPALACE_BUMP_CHANNEL"] = "github-issue"
         os.environ["MINDPALACE_BUMP_TARGET"] = "#397"
@@ -342,6 +346,39 @@ class MainBumpRateTests(unittest.TestCase):
         with contextlib.redirect_stdout(buf):
             rc = main(argv)
         return rc, json.loads(buf.getvalue())
+
+    def _without_names(self):
+        """#472: no env list and both file sources missing (hermetic)."""
+        from unittest import mock
+        from tools import outbound_gate as og
+        os.environ.pop("MINDPALACE_PRIVATE_REPOS", None)
+        gone = Path(self._td.name) / "missing.json"
+        for name in ("CONFIG_PRIVATE_REPOS", "DEFAULT_PRIVATE_REPOS_JSON"):
+            p = mock.patch.object(og, name, gone)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def _rules(self, out):
+        return [f["rule"] for f in out[0]["findings"]]
+
+    def test_github_post_held_when_no_private_list(self):
+        self._without_names()
+        rc, out = self._run()
+        self.assertEqual(1, rc)
+        self.assertIn("no-private-repo-list", self._rules(out))
+        self.assertFalse(self.journal.exists(), "a held post must not be journaled")
+
+    def test_github_post_clears_when_list_learned(self):
+        rc, out = self._run()
+        self.assertEqual(0, rc)
+        self.assertNotIn("no-private-repo-list", self._rules(out))
+
+    def test_email_unaffected_when_no_private_list(self):
+        self._without_names()
+        os.environ["MINDPALACE_BUMP_CHANNEL"] = "email"
+        rc, out = self._run()
+        self.assertEqual(0, rc)
+        self.assertNotIn("no-private-repo-list", self._rules(out))
 
     def test_4th_repeat_of_same_ask_blocked_end_to_end(self):
         for seen in range(3):

@@ -61,7 +61,7 @@ phase (v1.1.0-beta1 is live).
 - [x] Render the outside world in small chunks at once (streaming, not all-at-once) — WorldBuilder.chunkVisibleAt (WorldBuilder.java:75) + OutsideWorld chunked draw
 - [ ] Diablo/Zelda-style top-down view (low overhead)
 - [ ] Trees (Fibonacci), water, lake, sun, sunset, moon, day/night cycle
-- [x] Local weather sync (real weather → in-game weather) — shipped d6203e7 (2026-12-01): `OutsideWorld.weather()` prefers a live weather file (`~/.mindpalace/live_weather.json`, re-read ≤30 s, >3 h stale falls back to the seasonal day-of-year clock); SNOW draws falling flakes. The producer is `scripts/weather_pull.py` (#463, 2026-12-23): one stdlib GET to Open-Meteo (no API key, location in `config/weather_location.json`, default Edmonton), atomic tmp+rename write, silent unless the condition changed, hooked to a 15-min cron; the game itself still makes no network call
+- [x] Local weather sync (real weather → in-game weather) — shipped d6203e7 (2026-12-01): `OutsideWorld.weather()` prefers a live weather file (`~/.mindpalace/live_weather.json`, re-read ≤30 s, >3 h stale falls back to the seasonal day-of-year clock); SNOW draws falling flakes. The feed is `scripts/weather_pull.py` (#463), run every 15 min outside the game; it looks the location up live, so none is stored in this repo, and the game itself makes no network call
 
 ---
 
@@ -108,8 +108,9 @@ phase (v1.1.0-beta1 is live).
 - [x] Repo images reach the wall posters (RoomPopulator.java:83-84 picks the repo's
       first image file → WorldBuilder.getPosterTexture lazy async decode + cache,
       language-diagram fallback — #349)
-- [ ] Pull directly from the remote (network download) — current path reads the
-      working copy of the GitHub clone when RepoMapper localPath exists
+- [x] Pull directly from the remote (network download) — SHIPPED 1806d0a: rooms
+      with no local image get the repo's GitHub social-preview PNG (not a file from
+      the repo), fetched once by PosterFetcher and cached on disk
 - [x] Advanced 3D texture mapping (avoid the usual 3D texture distortion) —
       SHIPPED #449: WorldBuilder.fitPosterQuad letterbox-fits the drawn quad to
       the SOURCE image's aspect ratio inside the 1.9x0.6 slot (no squash/stretch;
@@ -141,7 +142,7 @@ phase (v1.1.0-beta1 is live).
 - [ ] Diablo/Zelda-style top-down view (low overhead, like Pokémon)
 - [ ] Emaculately beautiful: trees (Fibonacci sequence), water, lake, sun, sunset
 - [x] Moon + day/night cycle synced to the real clock (b8f2f9e sun/moon/stars billboarded on the sky dome; phase from the real hour, 64a141c)
-- [x] Local weather sync (real weather → in-game weather) — shipped d6203e7 (2026-12-01): `OutsideWorld.weather()` prefers a live weather file (`~/.mindpalace/live_weather.json`, re-read ≤30 s, >3 h stale falls back to the seasonal day-of-year clock); SNOW draws falling flakes. The producer is `scripts/weather_pull.py` (#463, 2026-12-23): one stdlib GET to Open-Meteo (no API key, location in `config/weather_location.json`, default Edmonton), atomic tmp+rename write, silent unless the condition changed, hooked to a 15-min cron; the game itself still makes no network call
+- [x] Local weather sync (real weather → in-game weather) — shipped d6203e7 (2026-12-01): `OutsideWorld.weather()` prefers a live weather file (`~/.mindpalace/live_weather.json`, re-read ≤30 s, >3 h stale falls back to the seasonal day-of-year clock); SNOW draws falling flakes. The feed is `scripts/weather_pull.py` (#463), run every 15 min outside the game; it looks the location up live, so none is stored in this repo, and the game itself makes no network call
 
 ### 5.2 Block Building
 > **Not built, and not the `blocks/` package** (#375). `com.mindpalace.blocks` (`Block`, `BlockRegistry`, `FireBlock`, `FireflyBlock`, `FrostBlock`, `WeatherBlock`) is the MP-20 ambient visual-effect layers composed at the bloom-apply seam; one `Block` is one visual sector, not a player-placeable object. Phase 5.2 needs its own package (e.g. `com.mindpalace.build`). Until a TASK card asks for it, these three items are **DEFERRED**.
@@ -208,7 +209,9 @@ never re-derive the invariants. Bind, never Funnel; no cloud inference.
 - [ ] Telemetry: sample every few minutes, silent when good
 - [ ] Performance: fastmem single-shot calls, one inference at a time, chat handoff between models
 - [ ] Per-turn LoRA/KG/KV-affine updates (pick a strong algorithm — e.g. PPO or GRPO)
-- [ ] Never-make-code-twice / never-make-mistakes-twice tree DBs
+- [ ] Never-make-code-twice / never-make-mistakes-twice tree DBs — partial: the
+      code half is live (MemoryManager.recordCode, flat SQLite table); the mistakes
+      half has a table and methods (recordMistake, lookupFix) with no callers
 - [ ] Tree of Knowledge: Google webcrawl (Qwen 3B + cross-correlation RNNs), catalogued by Squigly (worm agent)
 
 ---
