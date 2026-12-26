@@ -69,6 +69,8 @@ if [ -n "$PYTEST" ]; then
   step "py-tests" "$PYTEST" -m pytest -q scripts/test_card_hygiene.py scripts/test_check_model_pins.py scripts/test_check_ollama_capacity.py scripts/test_claude_commit_watch.py scripts/test_outbound_gate.py scripts/test_extend_changelog.py scripts/test_weather_pull.py scripts/test_usb_restore_test.py scripts/test_secret_sweep.py
   # 4c. secret sweep (#472): committed docs/reports must carry no secrets/topology
   step "secret-sweep" "$PYTEST" scripts/secret_sweep.py
+  # 4d. and so must every commit this branch adds: a secret removed again later is still published
+  step "secret-sweep-commits" "$PYTEST" scripts/secret_sweep.py --commits origin/main..HEAD
 else
   say "FAIL py-tests (no interpreter with pytest found — install pytest)"
   FAILED+=("py-tests")
