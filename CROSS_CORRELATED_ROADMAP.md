@@ -137,6 +137,8 @@ shockwaves).
 **Next action:** spring-damper orbital camera (mass/stiffness/damping) replacing the
 rigid look; optional 6-DOF astral-walk mode (WASD + Space/Shift + mouse). Low GPU
 cost (pure CPU math).
+IV-36 click shockwaves: also unbuilt, tracked in #357. The camera half (#301) was
+closed as not planned on 2026-12-19 (deferred wishlist).
 
 ---
 
