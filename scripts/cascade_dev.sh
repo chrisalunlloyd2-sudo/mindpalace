@@ -41,7 +41,7 @@ log "freeze: refreshing mindpalace-live.jar from target (after build we re-copy)
 # ── 3. build ─────────────────────────────────────────────────────────
 log "build: mvn package"
 export JAVA_HOME="C:/Program Files/Java/jdk-17"
-if ! cmd.exe /c "$MVN -DskipTests package" > "$LOGDIR/build.log" 2>&1; then
+if ! MSYS_NO_PATHCONV=1 cmd.exe /c "$MVN -DskipTests package" > "$LOGDIR/build.log" 2>&1; then
   log "BUILD FAILED — tail:"
   tail -20 "$LOGDIR/build.log"
   exit 1

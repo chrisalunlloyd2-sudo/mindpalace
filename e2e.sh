@@ -21,7 +21,7 @@ cd "$REPO"
 
 echo "=== [1/4] BUILD ==="
 export JAVA_HOME
-cmd.exe /c "$MVN -DskipTests package" 2>&1 | grep -E "BUILD SUCCESS|BUILD FAILURE|ERROR" | tail -3
+MSYS_NO_PATHCONV=1 cmd.exe /c "$MVN -DskipTests package" 2>&1 | grep -E "BUILD SUCCESS|BUILD FAILURE|ERROR" | tail -3
 grep -q "BUILD FAILURE" /dev/null 2>/dev/null; # noop
 # Resolve by glob: pom version changes (1.0.0 -> 1.1.0-beta1) broke the hardcoded name.
 BUILD_JAR=$(ls target/mindpalace-*.jar 2>/dev/null | grep -vE "original-|-shaded" | head -1)

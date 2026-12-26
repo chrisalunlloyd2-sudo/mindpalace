@@ -78,6 +78,8 @@ fi
 
 # 5. (--full) the demo selftest, same assertions as the Actions job
 if [ "$FULL" = 1 ]; then
+  # release pipeline with every external tool faked; minutes of git work, so full runs only
+  [ -n "$PYTEST" ] && step "release-tests" "$PYTEST" -m pytest -q scripts/test_release_phase.py
   FREE_MB="$(python3 -c 'import psutil;print(int(psutil.virtual_memory().available/1048576))' 2>/dev/null || echo 0)"
   if [ "$FREE_MB" -lt 2500 ]; then
     say "BUSY only ${FREE_MB} MB free (< 2500): skipping --full, retry when the box is calm"
