@@ -536,6 +536,12 @@ def main(argv):
     results = []
     for d in drafts:
         findings = scan_body(d["body"], d["subject"], d["to"])
+        # #472: a public GitHub post cannot be checked for private-repo names
+        # when none have been learned, so hold it instead of passing it.
+        if d.get("channel", channel).startswith("github") and not private_repo_names():
+            findings.append({"category": "private_repo", "severity": "blocker",
+                             "rule": "no-private-repo-list", "line": 1,
+                             "preview": "", "length": 0})
         digest = draft_digest(d)
         approved = digest in approvals
         # #429 (FINDING-R): the bump-rate guard is LIVE here — a repeat ask to
