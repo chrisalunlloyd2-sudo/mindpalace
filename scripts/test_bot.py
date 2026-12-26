@@ -8,6 +8,8 @@ Modes:
                        unique colors > min). Exit 1 on failure.
   --run-selftest       Launch the frozen jar with --selftest, parse RESULT,
                        write target/selftest_result.json. Exit 1 on FAIL.
+      --jar PATH       test this jar instead; the result goes beside it.
+      --timeout SEC    kill the self-test after SEC (default 120).
   --steplog            (step 86) post the latest target/selftest_result.json
                        to the step-log issue #9 as evidence. Reads the PAT
                        from git credential manager (same path as scout_bot).
@@ -148,8 +150,16 @@ def verify_shots(d):
     return 0 if ok else 1
 
 
-def run_selftest():
-    jar = REPO / "mindpalace-live.jar"
+def run_selftest(jar=None, timeout=120):
+    out_dir, cwd = REPO / "target", REPO
+    if jar is not None:
+        jar = Path(jar).resolve()
+        if not jar.is_file():
+            print(f"no such jar: {jar}")
+            return 1
+        out_dir, cwd = jar.parent, jar.parent.parent
+    else:
+        jar = REPO / "mindpalace-live.jar"
     if not jar.exists():
         # Version-proof glob: pom version moves (1.0.0 -> 1.1.0-beta1 -> ...)
         # made the hardcoded mindpalace-1.0.0.jar fallback dead (jar-swap
@@ -160,7 +170,7 @@ def run_selftest():
             jar = built[0]
     try:
         r = subprocess.run([JAVA, *JVM, "-jar", str(jar), "--selftest"],
-                           capture_output=True, timeout=120, cwd=str(REPO))
+                           capture_output=True, timeout=timeout, cwd=str(cwd))
     except subprocess.TimeoutExpired:
         r = None
     line = ""
@@ -174,7 +184,7 @@ def run_selftest():
     ok = bool(r) and r.returncode == 0 and "0 failed" in line
     out = {"ok": ok, "result": line, "returncode": r.returncode if r else None,
            "t": time.strftime("%Y-%m-%d %H:%M:%S")}
-    (REPO / "target" / "selftest_result.json").write_text(
+    (out_dir / "selftest_result.json").write_text(
         json.dumps(out, indent=2), encoding="utf-8")
     print(json.dumps(out, indent=2))
     return 0 if ok else 1
@@ -267,7 +277,9 @@ if __name__ == "__main__":
     if "--verify-shots" in args:
         sys.exit(verify_shots(args[args.index("--verify-shots") + 1]))
     elif "--run-selftest" in args:
-        sys.exit(run_selftest())
+        sys.exit(run_selftest(
+            jar=args[args.index("--jar") + 1] if "--jar" in args else None,
+            timeout=int(args[args.index("--timeout") + 1]) if "--timeout" in args else 120))
     elif "--steplog" in args:
         sys.exit(steplog())
     elif "--stress" in args:
