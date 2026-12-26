@@ -66,4 +66,6 @@ NEXT_STEPS.md
 mindpalace-live.jar.bak-*
 /logs/
 config/bump_journal.json
+# private repo names (#472): local only, committing it would publish them
+config/private_repos.json
 dependency-reduced-pom.xml
