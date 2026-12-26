@@ -129,7 +129,7 @@ prove the full pipeline is green without shipping, then `--cut` to publish.
 - **world/** — room/hallway generation: `WorldBuilder`, `RoomPopulator`,
   `RepoMapper`, `Room`, `Hallway`, `Book`, `FogOfWar`, `PortalTheme`
   (teleporter color pairing), `OutsideWorld`, `CorridorLayout`, `RoomLayout`,
-  `LegacyRepoClassifier`, `TimeClock`, `TimeMachine`, `RoomPreviewBank`
+  `LegacyRepoClassifier`, `TimeClock`, `TimeMachine`, `PosterFetcher` (wall posters: local cache plus CDN fetch), `RoomPreviewBank`
   (MP-008/#154: baked 256x256 interior previews for the portal sheet — one
   shared FBO, one room re-rendered per frame round-robin). Themed rooms:
   `TuringTape`, `RotorRoom`, `EnigmaPlugboard`, `BanburismusGauge`,
