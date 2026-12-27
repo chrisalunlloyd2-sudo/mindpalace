@@ -132,7 +132,7 @@ phase (v1.1.0-beta1 is live).
 ## Phase 4 — The Courtyard (core DONE — rotor/Nash/Banburismus/Tape + audio coupling; polish queued in NEXT_100 Phase B)
 
 - [x] Glass ceiling, fountain, couches, TV screens, bar, hotel safe
-- [ ] Password-protected safe, AES-256, visual combination lock
+- [x] Password-protected safe, AES-256, visual combination lock
 
 ---
 
