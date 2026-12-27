@@ -68,6 +68,54 @@ def _ok_without_card(obj):
     return err is None or str(err).strip().lower() in ("", "none", "null")
 
 
+class LineScanner:
+    """Stateful per-line rule engine: scan_file feeds a whole file; glitch_watch
+    feeds only the newly appended chunk and carries prev/run across chunks."""
+
+    def __init__(self, suffix, prev=None, run=0):
+        self.suffix = suffix
+        self.sig = suffix in SIGNATURE_SUFFIXES
+        self.prev = prev
+        self.run = run
+
+    def feed(self, no, line):
+        findings = []
+        stripped = line.strip()
+        if self.suffix == ".jsonl" and stripped:
+            try:
+                obj = json.loads(stripped)
+                if _ok_without_card(obj):
+                    findings.append((no, "ok_without_card", "error=null and kanban_card_id=null"))
+            except Exception as e:
+                findings.append((no, "json_broken", str(e)[:80]))
+        if self.sig:
+            if TRACEBACK_RX.search(line):
+                findings.append((no, "traceback", stripped[:70]))
+            if "SPAWN_FAILED" in line:
+                findings.append((no, "spawn_failed", stripped[:70]))
+            if NAN_INF_RX.search(line):
+                findings.append((no, "nan_inf", stripped[:70]))
+        if stripped == self.prev and len(stripped) >= REPEATED_MIN_LEN:
+            self.run += 1
+        elif len(stripped) >= REPEATED_MIN_LEN:
+            self.run = 1
+        else:
+            self.run = 0
+        if self.run == REPEATED_MIN:
+            findings.append((no, "repeated_line", f"x{REPEATED_MIN}: {stripped[:50]}"))
+        self.prev = stripped
+        return findings
+
+
+def scan_text(text, suffix, scanner=None, start_no=1):
+    """Scan a text block with the shared line rules. Returns (findings, scanner)."""
+    sc = scanner or LineScanner(suffix)
+    out = []
+    for i, line in enumerate(text.splitlines()):
+        out += sc.feed(start_no + i, line)
+    return out, sc
+
+
 def scan_file(path):
     """Return [(line_no, rule, detail)] for one file. Never raises."""
     findings = []
@@ -84,35 +132,7 @@ def scan_file(path):
             findings.append((1, "json_broken", str(e)[:80]))
         return findings
 
-    lines = text.splitlines()
-    sig = suffix in SIGNATURE_SUFFIXES
-    prev = None
-    run = 0
-    for no, line in enumerate(lines, start=1):
-        stripped = line.strip()
-        if suffix == ".jsonl" and stripped:
-            try:
-                obj = json.loads(stripped)
-                if _ok_without_card(obj):
-                    findings.append((no, "ok_without_card", "error=null and kanban_card_id=null"))
-            except Exception as e:
-                findings.append((no, "json_broken", str(e)[:80]))
-        if sig:
-            if TRACEBACK_RX.search(line):
-                findings.append((no, "traceback", stripped[:70]))
-            if "SPAWN_FAILED" in line:
-                findings.append((no, "spawn_failed", stripped[:70]))
-            if NAN_INF_RX.search(line):
-                findings.append((no, "nan_inf", stripped[:70]))
-        if stripped == prev and len(stripped) >= REPEATED_MIN_LEN:
-            run += 1
-        elif len(stripped) >= REPEATED_MIN_LEN:
-            run = 1
-        else:
-            run = 0
-        if run == REPEATED_MIN:
-            findings.append((no, "repeated_line", f"x{REPEATED_MIN}: {stripped[:50]}"))
-        prev = stripped
+    findings, _ = scan_text(text, suffix)
     return findings
 
 

@@ -84,9 +84,10 @@ Measured on the Python gates; the suite is deterministic and offline.
 | `scripts/check_model_pins.py` | 10/10 | **1.0** | ollama_list text+capture flags; returncode; :latest edges |
 | `scripts/check_ollama_capacity.py` | 10/10 | **1.0** | api_alive, serve_processes filters, _host_matches |
 | `scripts/evidence_checker.py` | 10/10 | **1.0** | strict default, status gating, blank fields, commit shape |
+| `scripts/glitch_watch.py` | 10/10 | **1.0** | incremental watchdog: baseline/offset/rotation/repeat state |
 | `scripts/weather_pull.py` | 8/10 | **0.8** | 2 survivors are **equivalent mutants** (L121 `v == v and v > 0`: every flipped variant maps to the same intensity through `max(WET_FLOOR, min(1.0, rate/…))`) |
 
-Ten targets, 100 mutants, **98 killed (0.98)**. `run_target` now runs a
+Eleven targets, 110 mutants, **108 killed (0.98)**. `run_target` now runs a
 **baseline** on the unmutated temp copy first and refuses to score a target
 whose tests fail there (`BASELINE FAILED in temp copy — not scored`), so a
 collection error can no longer masquerade as 10/10.
@@ -100,3 +101,16 @@ What the first sweep found and what the new boundary tests pin:
 - **`weather_pull`**: `interval == 0.0` (string `"0.0"`) and negative interval use the 4.0 fallback instead of dividing by it.
 - **`mutation_harness.py`**: survivor reports now name the real source **line** (`L114 > -> >=`), not the pre-order node index; baseline gate added.
 - **Round 2 (10 targets)**: `extend_changelog` 0.7, `glitch_scan` 0.7, `check_model_pins` 0.5, `check_ollama_capacity` **0.0**, `evidence_checker` **0.0** — every survivor was an untested path (git error, EXCLUDE/NOTABLE overlap, `serve_processes` name filter, `_host_matches` precedence, `strict` default, `_field`) and is now pinned; `scripts/test_evidence_checker.py` is new and wired into `local_ci.sh`.
+
+## Live glitch watch (2026-12-26)
+
+`scripts/glitch_watch.py` turns `glitch_scan` into a running watchdog: it scans only the bytes
+APPENDED since the last run (byte-offset state in `~/.mindpalace/glitch_watch_state.json`), so the
+181 historical hits in `logs/live-relaunch.out` are a baseline, not noise. First sight of a file
+is a silent baseline; a shrunk file restarts at 0; a trailing partial line waits for its newline;
+`LineScanner` state (prev/run) is carried across chunks so a 40x repeat split over two runs still
+fires. `.json` files report a parse break once (and again only if it re-breaks); jsonl rows are
+scanned incrementally. Silent when clean, one line per NEW finding + SUMMARY when not, exit 0/1/2.
+
+Wired: cron `9c89a5da292d` (30 m, no_agent, `glitch_watch_cron.py`) over `reports/ logs/`; tests
+`scripts/test_glitch_watch.py` (10) are in `local_ci.sh`, the module is the 11th mutation target.

@@ -37,6 +37,7 @@ TARGETS = [
     ("scripts/check_model_pins.py", "scripts/test_check_model_pins.py"),
     ("scripts/check_ollama_capacity.py", "scripts/test_check_ollama_capacity.py"),
     ("scripts/evidence_checker.py", "scripts/test_evidence_checker.py"),
+    ("scripts/glitch_watch.py", "scripts/test_glitch_watch.py"),
 ]
 
 _CMP_FLIP = {
