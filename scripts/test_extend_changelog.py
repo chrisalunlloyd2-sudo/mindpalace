@@ -97,5 +97,44 @@ class ExtendChangelogTests(unittest.TestCase):
             self.assertEqual(after, (repo / "CHANGELOG.md").read_text(encoding="utf-8"))
 
 
+class MutationBoundaryTests(unittest.TestCase):
+    """Survivors L91/L107/L111: git() raises on failure, EXCLUDE beats NOTABLE,
+    fix/perf subjects land under Fixed."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ec = load_tool()
+
+    def _repo(self, td, *subjects):
+        g = lambda *a: subprocess.run(["git", "-C", str(td)] + list(a), check=True, capture_output=True)
+        g("init", "-q", "-b", "main")
+        g("config", "user.email", "t@t")
+        g("config", "user.name", "t")
+        for subj in subjects:
+            g("commit", "-q", "--allow-empty", "-m", subj)
+
+    def test_git_raises_when_directory_is_not_a_repo(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.assertRaises(subprocess.CalledProcessError, self.ec.git, td, ["status"])
+
+    def test_exclude_subject_that_is_also_notable_is_skipped(self):
+        # "fix:" is NOTABLE and "CHANGELOG" is EXCLUDE: exclude must win.
+        self.assertTrue(self.ec.NOTABLE.search("fix: CHANGELOG sync"))
+        self.assertTrue(self.ec.EXCLUDE.search("fix: CHANGELOG sync"))
+        with tempfile.TemporaryDirectory() as td:
+            self._repo(td, "fix: CHANGELOG sync")
+            out = self.ec.generate_window(str(td), "2020-01-01", "t {head_date}", "<!-- m1 -->", "2026-12-25")
+            self.assertEqual("", out)
+
+    def test_fix_and_perf_subjects_land_under_fixed(self):
+        with tempfile.TemporaryDirectory() as td:
+            self._repo(td, "fix: one", "perf: two")
+            out = self.ec.generate_window(str(td), "2020-01-01", "t {head_date}", "<!-- m1 -->", "2026-12-25")
+            self.assertIn("### Fixed", out)
+            self.assertIn("fix: one", out)
+            self.assertIn("perf: two", out)
+            self.assertNotIn("### Changed", out)
+
+
 if __name__ == "__main__":
     unittest.main()

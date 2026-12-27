@@ -32,6 +32,11 @@ TARGETS = [
     ("tools/outbound_gate.py", "scripts/test_outbound_gate.py"),
     ("scripts/usb_restore_test.py", "scripts/test_usb_restore_test.py"),
     ("scripts/card_hygiene.py", "scripts/test_card_hygiene.py"),
+    ("scripts/extend_changelog.py", "scripts/test_extend_changelog.py"),
+    ("scripts/glitch_scan.py", "scripts/test_glitch_scan.py"),
+    ("scripts/check_model_pins.py", "scripts/test_check_model_pins.py"),
+    ("scripts/check_ollama_capacity.py", "scripts/test_check_ollama_capacity.py"),
+    ("scripts/evidence_checker.py", "scripts/test_evidence_checker.py"),
 ]
 
 _CMP_FLIP = {
@@ -158,6 +163,15 @@ def run_target(module_rel, test_rel, max_mutants=8, timeout=180, python=None):
         _copy_python_tree(td)
         target = Path(td) / module_rel
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        # baseline: the tests must pass on the UNMUTATED copy, or a "kill" proves
+        # nothing (a target that fails to collect in the temp tree would score 10/10).
+        base = subprocess.run([python, "-m", "pytest", "-q", "-x", "--no-header", "-p", "no:cacheprovider",
+                               str(Path(td) / test_rel)],
+                              cwd=td, env=env, capture_output=True, text=True, timeout=timeout)
+        if base.returncode != 0:
+            result["baseline_failed"] = True
+            result["baseline_tail"] = (base.stdout + base.stderr).strip().splitlines()[-3:]
+            return result
         for idx, desc, text in mutants:
             target.write_text(text, encoding="utf-8")
             try:
@@ -209,6 +223,9 @@ def main(argv=None):
         print(json.dumps(reports, indent=1))
     else:
         for r in reports:
+            if r.get("baseline_failed"):
+                print(f"{r['module']}: BASELINE FAILED in temp copy — not scored: {r.get('baseline_tail')}")
+                continue
             print(f"{r['module']}: killed {r['killed']}/{r['total']} score={r['score']}")
             for s in r["survived"]:
                 print(f"  SURVIVED [L{s.get('line')}] {s['op']} (idx {s['idx']})")

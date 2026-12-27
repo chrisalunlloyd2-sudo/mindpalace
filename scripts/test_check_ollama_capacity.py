@@ -106,5 +106,93 @@ class ParseVoterRosterTests(unittest.TestCase):
         self.assertIsNotNone(err)
 
 
+class MutationBoundaryTests(unittest.TestCase):
+    """Survivors L90/L92/L104/L107/L123/L125: api_alive status/exception,
+    serve_processes name/serve filters, _host_matches host:port semantics."""
+
+    def test_api_alive_status_and_exception(self):
+        import scripts.check_ollama_capacity as coc
+
+        class R:
+            def __init__(self, code):
+                self.status = code
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        orig = coc.urllib.request.urlopen
+        try:
+            coc.urllib.request.urlopen = lambda *a, **k: R(200)
+            self.assertTrue(coc.api_alive("http://127.0.0.1:11434"))
+            coc.urllib.request.urlopen = lambda *a, **k: R(500)
+            self.assertFalse(coc.api_alive("http://127.0.0.1:11434"))
+
+            def boom(*a, **k):
+                raise OSError("down")
+
+            coc.urllib.request.urlopen = boom
+            self.assertFalse(coc.api_alive("http://127.0.0.1:11434"))
+        finally:
+            coc.urllib.request.urlopen = orig
+
+    def test_serve_processes_filters_name_and_serve(self):
+        import types
+        import scripts.check_ollama_capacity as coc
+
+        class Proc:
+            def __init__(self, pid, name, cmd):
+                self.pid = pid
+                self.info = {"pid": pid, "name": name}
+                self._cmd = cmd
+
+            def cmdline(self):
+                return self._cmd
+
+            def environ(self):
+                return {"OLLAMA_HOST": "127.0.0.1:11434"}
+
+        class NoSuchProcess(Exception):
+            pass
+
+        class AccessDenied(Exception):
+            pass
+
+        class ZombieProcess(Exception):
+            pass
+
+        fake = types.SimpleNamespace(
+            process_iter=lambda fields=None: [
+                Proc(1, "ollama.exe", ["ollama", "serve"]),
+                Proc(2, "OLLAMA", ["ollama.exe", "serve"]),
+                Proc(3, "python.exe", ["python", "serve"]),
+                Proc(4, "ollama", ["ollama", "startup"]),
+            ],
+            NoSuchProcess=NoSuchProcess, AccessDenied=AccessDenied, ZombieProcess=ZombieProcess)
+        orig = sys.modules.get("psutil")
+        sys.modules["psutil"] = fake
+        try:
+            got = coc.serve_processes()
+        finally:
+            if orig is None:
+                sys.modules.pop("psutil", None)
+            else:
+                sys.modules["psutil"] = orig
+        self.assertEqual([1, 2], [pid for pid, _ in got])
+
+    def test_host_matches_semantics(self):
+        import scripts.check_ollama_capacity as coc
+        hm = coc._host_matches
+        self.assertTrue(hm({}, "http://127.0.0.1:11434"))
+        self.assertTrue(hm({"OLLAMA_HOST": "   "}, "http://127.0.0.1:11434"))   # blank -> default
+        self.assertTrue(hm({"OLLAMA_HOST": "127.0.0.1:11434"}, "http://127.0.0.1:11434"))
+        self.assertTrue(hm({"OLLAMA_HOST": "127.0.0.1"}, "http://127.0.0.1"))   # exact match, no port
+        self.assertFalse(hm({"OLLAMA_HOST": "localhost:11434"}, "http://127.0.0.1:11434"))  # same port, other host
+        self.assertFalse(hm({"OLLAMA_HOST": "10.0.0.5:11434"}, "http://127.0.0.1:11434"))
+        self.assertFalse(hm({"OLLAMA_HOST": "127.0.0.1:11435"}, "http://127.0.0.1:11434"))  # same host, other port
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

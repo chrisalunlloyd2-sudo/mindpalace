@@ -77,5 +77,58 @@ class ParseModelConfigJavaTests(unittest.TestCase):
         self.assertIsNone(m)
 
 
+class MutationBoundaryTests(unittest.TestCase):
+    """Survivors L71/L76/L91/L93: ollama_list subprocess flags + error modes;
+    _model_installed implicit-tag edges."""
+
+    def test_ollama_list_runs_as_text_captured(self):
+        import scripts.check_model_pins as cmp
+
+        seen = {}
+
+        class R:
+            returncode = 0
+            stdout = "NAME  ID\nqwen2.5:0.5b  abc\n"
+            stderr = ""
+
+        def fake_run(args, **kw):
+            seen["args"] = args
+            seen.update(kw)
+            return R()
+
+        orig = cmp.subprocess.run
+        cmp.subprocess.run = fake_run
+        try:
+            names = cmp.ollama_list()
+        finally:
+            cmp.subprocess.run = orig
+        self.assertEqual(["ollama", "list"], seen["args"])
+        self.assertTrue(seen["capture_output"])
+        self.assertTrue(seen["text"])
+        self.assertEqual({"qwen2.5:0.5b"}, names)
+
+    def test_ollama_list_nonzero_returncode_raises_check_failed(self):
+        import scripts.check_model_pins as cmp
+
+        class R:
+            returncode = 3
+            stdout = ""
+            stderr = "boom"
+
+        orig = cmp.subprocess.run
+        cmp.subprocess.run = lambda args, **kw: R()
+        try:
+            self.assertRaises(cmp.OllamaCheckFailed, cmp.ollama_list)
+        finally:
+            cmp.subprocess.run = orig
+
+    def test_model_installed_implicit_tag_edges(self):
+        mi = _model_installed
+        self.assertFalse(mi("qwen:7b", {"qwen:7b:latest"}))   # explicit pin tag never grows :latest
+        self.assertFalse(mi("foo:latest", {"bar:latest"}))    # :latest pin needs its base installed
+        self.assertTrue(mi("foo:latest", {"foo"}))            # implicit base match
+        self.assertFalse(mi("foo", {"bar"}))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

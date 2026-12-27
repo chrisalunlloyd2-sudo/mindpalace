@@ -98,5 +98,20 @@ class GlitchScanRules(unittest.TestCase):
         self.assertIsInstance(gs.scan_file(p), list)
 
 
+class MutationBoundaryTests(unittest.TestCase):
+    """Survivors L62/L64/L68 in _ok_without_card."""
+
+    def test_ok_without_card_rejects_non_dict_and_missing_key(self):
+        self.assertFalse(gs._ok_without_card("just a string"))
+        self.assertFalse(gs._ok_without_card([1, 2]))
+        self.assertFalse(gs._ok_without_card({"ok": True, "error": None}))   # no kanban_card_id key
+
+    def test_ok_without_card_nullish_error_strings(self):
+        for err in (None, "", "none", "None", "null", " NULL "):
+            self.assertTrue(gs._ok_without_card({"kanban_card_id": None, "error": err}), err)
+        for err in ("boom", "timeout", "1"):
+            self.assertFalse(gs._ok_without_card({"kanban_card_id": None, "error": err}), err)
+
+
 if __name__ == "__main__":
     unittest.main()

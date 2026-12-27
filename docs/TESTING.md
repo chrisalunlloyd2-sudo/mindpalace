@@ -76,10 +76,20 @@ Measured on the Python gates; the suite is deterministic and offline.
 | Module | Killed | Score | Note |
 | --- | --- | --- | --- |
 | `scripts/secret_sweep.py` | 10/10 | **1.0** | |
-| `tools/outbound_gate.py` | 10/10 | **1.0** | fixed `+/=` substring bug + 8 boundary tests (below) |
+| `tools/outbound_gate.py` | 10/10 | **1.0** | fixed `+/=` substring bug + 8 boundary tests |
 | `scripts/usb_restore_test.py` | 10/10 | **1.0** | chunk / 64 MiB / sample-count boundaries |
 | `scripts/card_hygiene.py` | 10/10 | **1.0** | retry-count boundaries + non-ASCII literal |
-| `scripts/weather_pull.py` | 8/10 | **0.8** | 2 survivors are **equivalent mutants** (`v == v and v > 0` at L121: every flipped variant maps to the same intensity through `max(WET_FLOOR, min(1.0, rate/…))`) |
+| `scripts/extend_changelog.py` | 10/10 | **1.0** | git() raises; EXCLUDE beats NOTABLE; fix/perf under Fixed |
+| `scripts/glitch_scan.py` | 10/10 | **1.0** | `_ok_without_card` non-dict / missing key / nullish error |
+| `scripts/check_model_pins.py` | 10/10 | **1.0** | ollama_list text+capture flags; returncode; :latest edges |
+| `scripts/check_ollama_capacity.py` | 10/10 | **1.0** | api_alive, serve_processes filters, _host_matches |
+| `scripts/evidence_checker.py` | 10/10 | **1.0** | strict default, status gating, blank fields, commit shape |
+| `scripts/weather_pull.py` | 8/10 | **0.8** | 2 survivors are **equivalent mutants** (L121 `v == v and v > 0`: every flipped variant maps to the same intensity through `max(WET_FLOOR, min(1.0, rate/…))`) |
+
+Ten targets, 100 mutants, **98 killed (0.98)**. `run_target` now runs a
+**baseline** on the unmutated temp copy first and refuses to score a target
+whose tests fail there (`BASELINE FAILED in temp copy — not scored`), so a
+collection error can no longer masquerade as 10/10.
 
 What the first sweep found and what the new boundary tests pin:
 
@@ -88,4 +98,5 @@ What the first sweep found and what the new boundary tests pin:
 - **`usb_restore_test`**: `chunk_digest` at exactly one CHUNK, a file of exactly 64 MiB still checked, a `quick_check` non-ok row honoured, `sample_restore` ignores zero-byte files, picks exactly `SAMPLE_N` (stops after the first dir).
 - **`card_hygiene`**: `retry_count` 0 valid, `max_retries` 0 valid, negatives rejected, `ensure_ascii=False` keeps `é` literal.
 - **`weather_pull`**: `interval == 0.0` (string `"0.0"`) and negative interval use the 4.0 fallback instead of dividing by it.
-- **`mutation_harness.py`**: survivor reports now name the real source **line** (`L114 > -> >=`), not the pre-order node index.
+- **`mutation_harness.py`**: survivor reports now name the real source **line** (`L114 > -> >=`), not the pre-order node index; baseline gate added.
+- **Round 2 (10 targets)**: `extend_changelog` 0.7, `glitch_scan` 0.7, `check_model_pins` 0.5, `check_ollama_capacity` **0.0**, `evidence_checker` **0.0** — every survivor was an untested path (git error, EXCLUDE/NOTABLE overlap, `serve_processes` name filter, `_host_matches` precedence, `strict` default, `_field`) and is now pinned; `scripts/test_evidence_checker.py` is new and wired into `local_ci.sh`.
