@@ -68,3 +68,24 @@ python scripts/mutation_harness.py --max-per-module 4
 3. Never write the live tree; the mutation harness copies into `TemporaryDirectory`.
 4. A new `scripts/test_*.py` must be added to `local_ci.sh` — the contract test enforces it.
 5. Found a real bug while writing a test? Fix the product, keep the test as the proof.
+
+## Mutation score (2026-12-25, `--max-per-module 10`)
+
+Measured on the Python gates; the suite is deterministic and offline.
+
+| Module | Killed | Score | Note |
+| --- | --- | --- | --- |
+| `scripts/secret_sweep.py` | 10/10 | **1.0** | |
+| `tools/outbound_gate.py` | 10/10 | **1.0** | fixed `+/=` substring bug + 8 boundary tests (below) |
+| `scripts/usb_restore_test.py` | 10/10 | **1.0** | chunk / 64 MiB / sample-count boundaries |
+| `scripts/card_hygiene.py` | 10/10 | **1.0** | retry-count boundaries + non-ASCII literal |
+| `scripts/weather_pull.py` | 8/10 | **0.8** | 2 survivors are **equivalent mutants** (`v == v and v > 0` at L121: every flipped variant maps to the same intensity through `max(WET_FLOOR, min(1.0, rate/…))`) |
+
+What the first sweep found and what the new boundary tests pin:
+
+- **A real gate bug**: `_entropy_tokens` tested `"+/=" not in tok` — a *substring* check, so a lowercase+digit token containing only `+`, `/` or `=` slipped past the case requirement. Now `not any(c in tok for c in "+/=")`.
+- **`outbound_gate`**: exact `MAX_BODY_CHARS`, `MAX_SUBJECT_CHARS`, `MAX_RECIPIENTS`, `_redact` cut at `keep*2+3`, `MIN_TOKEN_ENTROPY` equality (monkeypatched), token case/symbol combos.
+- **`usb_restore_test`**: `chunk_digest` at exactly one CHUNK, a file of exactly 64 MiB still checked, a `quick_check` non-ok row honoured, `sample_restore` ignores zero-byte files, picks exactly `SAMPLE_N` (stops after the first dir).
+- **`card_hygiene`**: `retry_count` 0 valid, `max_retries` 0 valid, negatives rejected, `ensure_ascii=False` keeps `é` literal.
+- **`weather_pull`**: `interval == 0.0` (string `"0.0"`) and negative interval use the 4.0 fallback instead of dividing by it.
+- **`mutation_harness.py`**: survivor reports now name the real source **line** (`L114 > -> >=`), not the pre-order node index.

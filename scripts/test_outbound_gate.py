@@ -30,7 +30,13 @@ from tools.outbound_gate import (
     scan_body,
     shannon,
     verdict,
+    MAX_BODY_CHARS,
+    MAX_SUBJECT_CHARS,
+    MAX_RECIPIENTS,
+    MIN_TOKEN_ENTROPY,
+    _redact,
 )
+import tools.outbound_gate as og
 
 # A SYNTHETIC token with the exact shape of a GitHub fine-grained PAT
 # (github_pat_<22><59>). It is assembled at runtime so the literal never
@@ -579,6 +585,69 @@ class PrivateRepoTaintTests(unittest.TestCase):
             os.environ["MINDPALACE_PRIVATE_REPOS"] = str(p)
             self.assertEqual(1, len(self._hits("see Ghost-Private notes")))
             self.assertEqual([], self._hits("see public-one notes"))
+
+
+class MutationBoundaryTests(unittest.TestCase):
+    """Exact-boundary and condition-combination cases the mutation harness
+    (scripts/mutation_harness.py) found surviving: flipping <=/>=, not-in,
+    and <-> or on these lines must change behaviour here."""
+
+    LOW = "a0b1c2d3e4f5g6h7i8j9" + "klmnopqrstuvwxyz"      # 36 chars: lower + digits, no +/=
+    MIXED = "A0b1C2d3E4f5G6h7I8j9" + "KlMnOpQrStUvWxYz"    # same, mixed case
+
+    def _entropy_hits(self, body):
+        return [f for f in scan_body(body, "hello", "a@b.co") if f["rule"] == "encoded-token"]
+
+    def test_subject_length_boundary(self):
+        subj = "s" * MAX_SUBJECT_CHARS
+        rules = [f["rule"] for f in scan_body("hello", subj, "a@b.co")]
+        self.assertNotIn("subject-too-long", rules)
+        rules = [f["rule"] for f in scan_body("hello", subj + "s", "a@b.co")]
+        self.assertIn("subject-too-long", rules)
+
+    def test_recipient_count_boundary(self):
+        to = ",".join("u%d@example.com" % i for i in range(MAX_RECIPIENTS))
+        rules = [f["rule"] for f in scan_body("hello", "subj", to)]
+        self.assertNotIn("too-many-recipients", rules)
+        rules = [f["rule"] for f in scan_body("hello", "subj", to + ",x@example.com")]
+        self.assertIn("too-many-recipients", rules)
+
+    def test_redact_cut_boundary_is_inclusive(self):
+        # keep=4 -> the whole token shows at len 11, is elided from len 12
+        self.assertEqual("x" * 11, _redact("x" * 11))
+        self.assertEqual("xxxx...xxxx", _redact("x" * 12))
+
+    def test_token_filter_mixed_case_without_symbol_is_flagged(self):
+        self.assertGreaterEqual(shannon(self.MIXED), MIN_TOKEN_ENTROPY)   # fixture precondition
+        self.assertEqual(1, len(self._entropy_hits("see " + self.MIXED + " here")))
+
+    def test_token_filter_lowercase_without_symbol_is_not_flagged(self):
+        self.assertGreaterEqual(shannon(self.LOW), MIN_TOKEN_ENTROPY)
+        self.assertEqual([], self._entropy_hits("see " + self.LOW + " here"))
+
+    def test_token_filter_symbol_bypasses_case_requirement(self):
+        tok = self.LOW + "+"
+        self.assertGreaterEqual(shannon(tok), MIN_TOKEN_ENTROPY)
+        self.assertEqual(1, len(self._entropy_hits("see " + tok + " here")))
+
+    def test_entropy_threshold_is_inclusive(self):
+        ent = shannon(self.MIXED)
+        old = og.MIN_TOKEN_ENTROPY
+        try:
+            og.MIN_TOKEN_ENTROPY = ent         # exactly on the threshold -> flagged
+            self.assertEqual(1, len(self._entropy_hits("see " + self.MIXED + " here")))
+            og.MIN_TOKEN_ENTROPY = ent + 1e-9  # just above -> silent
+            self.assertEqual([], self._entropy_hits("see " + self.MIXED + " here"))
+        finally:
+            og.MIN_TOKEN_ENTROPY = old
+
+    def test_body_length_boundary(self):
+        body = "wxyz " * 4000                  # exactly MAX_BODY_CHARS
+        self.assertEqual(MAX_BODY_CHARS, len(body))
+        rules = [f["rule"] for f in scan_body(body, "hello", "a@b.co")]
+        self.assertNotIn("body-too-long", rules)
+        rules = [f["rule"] for f in scan_body(body + "!", "hello", "a@b.co")]
+        self.assertIn("body-too-long", rules)
 
 
 if __name__ == "__main__":

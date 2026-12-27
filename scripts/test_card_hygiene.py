@@ -103,5 +103,27 @@ class CardHygieneTests(unittest.TestCase):
         self.assertTrue((reports / f"card-hygiene-{report_date}.json").exists())
 
 
+class MutationBoundaryTests(unittest.TestCase):
+    """Boundary + flag cases the mutation harness found surviving (L37, L52)."""
+
+    def test_retry_counts_boundaries(self):
+        from scripts.card_hygiene import _retry_counts
+        self.assertEqual((0, None), _retry_counts({"retry_count": 0}))          # 0 is valid
+        self.assertEqual((None, None), _retry_counts({"retry_count": -1}))
+        self.assertEqual((2, 5), _retry_counts({"retry_count": 2, "max_retries": 5}))
+        self.assertEqual((2, 0), _retry_counts({"retry_count": 2, "max_retries": 0}))   # maximum 0 is valid
+        self.assertEqual((None, None), _retry_counts({"retry_count": 2, "max_retries": -1}))
+
+    def test_atomic_write_keeps_non_ascii_literal(self):
+        from scripts.card_hygiene import _atomic_write
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "card.json"
+            p.write_text("{}", encoding="utf-8")
+            _atomic_write(p, {"msg": "café"})
+            raw = p.read_text(encoding="utf-8")
+            self.assertIn("café", raw)
+            self.assertNotIn("\\u00e9", raw)
+
+
 if __name__ == "__main__":
     unittest.main()

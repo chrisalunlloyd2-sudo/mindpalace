@@ -166,7 +166,9 @@ def _entropy_tokens(body: str):
         tok = m.group(0)
         if not re.search(r"\d", tok):
             continue
-        if not (re.search(r"[a-z]", tok) and re.search(r"[A-Z]", tok)) and "+/=" not in tok:
+        # base64 symbol (any of + / =) bypasses the mixed-case requirement; the old
+        # literal "+/=" substring check missed tokens that only contain "+", "/" or "=".
+        if not (re.search(r"[a-z]", tok) and re.search(r"[A-Z]", tok)) and not any(c in tok for c in "+/="):
             continue
         ent = shannon(tok)
         if ent >= MIN_TOKEN_ENTROPY:

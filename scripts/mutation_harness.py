@@ -170,14 +170,27 @@ def run_target(module_rel, test_rel, max_mutants=8, timeout=180, python=None):
             if killed:
                 result["killed"] += 1
             else:
-                result["survived"].append({"idx": idx, "op": desc})
+                result["survived"].append({"idx": idx, "op": desc, "line": line_of(source, idx)})
         target.write_text(source, encoding="utf-8")
     result["score"] = round(result["killed"] / result["total"], 3)
     return result
 
 
 def line_of(source, idx):
-    return idx
+    """Pre-order index -> 1-based source line (same counter as _candidate_indices)."""
+    tree = ast.parse(source)
+    out, i = None, 0
+
+    def walk(node):
+        nonlocal out, i
+        if i == idx and out is None:
+            out = getattr(node, "lineno", None)
+        i += 1
+        for ch in ast.iter_child_nodes(node):
+            walk(ch)
+
+    walk(tree)
+    return out if out is not None else idx
 
 
 def main(argv=None):
@@ -198,7 +211,7 @@ def main(argv=None):
         for r in reports:
             print(f"{r['module']}: killed {r['killed']}/{r['total']} score={r['score']}")
             for s in r["survived"]:
-                print(f"  SURVIVED [{s['idx']}] {s['op']}")
+                print(f"  SURVIVED [L{s.get('line')}] {s['op']} (idx {s['idx']})")
     if args.min_score is not None and any((r["score"] or 0) < args.min_score for r in reports):
         return 1
     return 0

@@ -301,5 +301,21 @@ class CronProtocol(unittest.TestCase):
             self.assertFalse(out.exists())
 
 
+class MutationBoundaryTests(unittest.TestCase):
+    """Survivor from the mutation harness: interval > 0 -> >= would divide by a
+    negative interval and flip the rate."""
+
+    def test_negative_interval_uses_fallback_rate(self):
+        rec = wp.build_record({"weather_code": 73, "interval": -900, "snowfall": 2.0}, 1000)
+        self.assertEqual("SNOW", rec["weather"])
+        self.assertEqual(1.0, rec["intensity"])   # per_hour fallback 4.0 -> 8 cm/h -> 1.0
+
+    def test_zero_interval_string_uses_fallback_rate(self):
+        # interval "0.0" is a truthy string that floats to 0: the > 0 guard picks
+        # the 4.0 fallback instead of dividing 3600 by 0 (the >= mutant raises).
+        rec = wp.build_record({"weather_code": 73, "interval": "0.0", "snowfall": 2.0}, 1000)
+        self.assertEqual(1.0, rec["intensity"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

@@ -121,5 +121,87 @@ class UsbRestoreTests(unittest.TestCase):
             self.assertNotIn("drift=0", msg)
 
 
+class MutationBoundaryTests(unittest.TestCase):
+    """Boundary/condition cases from the mutation harness (L62/L76/L81/L98/L100/L102)."""
+
+    def setUp(self):
+        self.m = load()
+
+    def test_chunk_digest_exact_chunk_size(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "one.bin"
+            data = b"x" * self.m.CHUNK
+            p.write_bytes(data)
+            self.assertEqual(hashlib.sha256(data).hexdigest(), self.m.chunk_digest(p))
+            q = Path(td) / "more.bin"
+            data2 = b"y" * self.m.CHUNK + b"z"
+            q.write_bytes(data2)
+            want = hashlib.sha256(data2[:self.m.CHUNK] + data2[-self.m.CHUNK:]).hexdigest()
+            self.assertEqual(want, self.m.chunk_digest(q))
+
+    def test_sqlite_ok_64mib_size_is_still_checked(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "big.db"
+            with open(p, "wb") as f:
+                f.write(self.m.SQLITE_MAGIC)
+                f.seek((64 << 20) - 1)
+                f.write(b"\x00")
+            self.assertEqual(64 << 20, p.stat().st_size)
+            self.assertNotEqual("", self.m.sqlite_ok(p))   # exactly 64 MiB is inside the check
+
+    def test_sqlite_ok_quick_check_row_is_honoured(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "hdr.db"
+            p.write_bytes(self.m.SQLITE_MAGIC + b"\x00" * 100)
+
+            class Cur:
+                def fetchone(self):
+                    return ("*** in database main ***",)
+
+            class Con:
+                def execute(self, *a):
+                    return Cur()
+
+                def close(self):
+                    pass
+
+            orig = self.m.sqlite3.connect
+            self.m.sqlite3.connect = lambda *a, **k: Con()
+            try:
+                out = self.m.sqlite_ok(p)
+            finally:
+                self.m.sqlite3.connect = orig
+            self.assertIn("quick_check", out)
+
+    def test_sample_restore_ignores_empty_files(self):
+        with tempfile.TemporaryDirectory() as td:
+            usb = Path(td) / "usb"
+            out = Path(td) / "out"
+            out.mkdir()
+            d = usb / self.m.SAMPLE_DIRS[0]
+            d.mkdir(parents=True)
+            for i in range(self.m.SAMPLE_N):
+                (d / ("empty%d.txt" % i)).write_bytes(b"")
+            ok, msg = self.m.sample_restore(usb, out)
+            self.assertFalse(ok)
+            self.assertIn("only 0/%d" % self.m.SAMPLE_N, msg)
+
+    def test_sample_restore_picks_exactly_sample_n(self):
+        with tempfile.TemporaryDirectory() as td:
+            usb = Path(td) / "usb"
+            out = Path(td) / "out"
+            out.mkdir()
+            for rel, n in ((self.m.SAMPLE_DIRS[0], self.m.SAMPLE_N + 2),
+                           (self.m.SAMPLE_DIRS[1], 3)):
+                d = usb / rel
+                d.mkdir(parents=True)
+                for i in range(n):
+                    (d / ("f%d.txt" % i)).write_bytes(("data-%d" % i).encode())
+            ok, msg = self.m.sample_restore(usb, out)
+            self.assertTrue(ok, msg)
+            self.assertEqual("restored %d files" % self.m.SAMPLE_N, msg)
+
+
 if __name__ == "__main__":
     unittest.main()
