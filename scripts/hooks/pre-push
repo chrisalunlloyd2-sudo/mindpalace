@@ -6,7 +6,13 @@
 #   git config core.hooksPath "<main checkout>/scripts/hooks"
 # Turn off:         git config --unset core.hooksPath
 # Skip for 1 push:  git push --no-verify
-sweep="$(cd "$(dirname "$0")/.." && pwd)/secret_sweep.py"
+hooks="$(cd "$(dirname "$0")" && pwd)"
+sweep="$hooks/../secret_sweep.py"
+# Git Bash hands python an MSYS path (/c/Users/...) that Windows Python reads as
+# C:\c\Users\... -> "can't open file". cygpath -m gives C:/Users/... (both worlds).
+if command -v cygpath >/dev/null 2>&1; then
+  sweep="$(cygpath -m "$sweep")"
+fi
 for py in python3 python py; do
   if "$py" -c "" >/dev/null 2>&1; then
     exec "$py" "$sweep" --push "$1"

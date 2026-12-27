@@ -1,0 +1,70 @@
+# Testing strategy — enterprise layer (2026-12-25)
+
+The old suite proved *known* behaviours on *chosen* inputs. The 2026-12-25 layer
+adds the strategies that find the bugs nobody wrote a test for: **property
+fuzz**, **metamorphic relations**, **chaos injection**, **cross-language
+contracts**, **live-artifact glitch scanning**, and **mutation testing**.
+
+## Layers
+
+| # | Layer | File(s) | Catches | Gate |
+|---|-------|---------|---------|------|
+| 1 | Unit / regression (existing) | `scripts/test_*.py` (11 files) | known behaviours | `local_ci.sh` py-tests |
+| 2 | Property + seeded fuzz | `scripts/test_property_fuzz.py` (13) | totality bugs (crashes on any input), range invariants, detector soundness & specificity | py-tests |
+| 3 | Metamorphic relations | `scripts/test_metamorphic.py` (10) | wrong answers nobody tabulated: suffix/position/case invariance, line renumbering, concatenation soundness, interval scaling, digest edge sensitivity | py-tests |
+| 4 | Chaos / fault injection | `scripts/test_chaos.py` (9) | what happens when JSON is corrupt, files undecodable, `os.replace` fails, sqlite truncated, trees missing — must fail closed (or degrade), never crash or lie | py-tests |
+| 5 | Contracts | `scripts/test_contracts.py` (7) | cross-language seams: Python weather producer ↔ Java consumer, Python guard ↔ Java `PublicChannelGuard`, every `test_*.py` wired into `local_ci.sh`, hardening gate names still present | py-tests |
+| 6 | Glitch scanner | `scripts/glitch_scan.py` + `test_glitch_scan.py` (9) | known bug signatures in real artifacts: tracebacks, `SPAWN_FAILED`, broken JSONL, success-rows without a card, NaN/Infinity, runaway repeated lines | `glitch-scan` step + py-tests |
+| 7 | Mutation testing | `scripts/mutation_harness.py` + `test_mutation_harness.py` (5) | tests that *pass* while the code is wrong: AST mutants (compare flip, and↔or, True↔False) of the Python gates, each run against its own test file in a temp copy | opt-in (see below) |
+| 8 | Java side | `--selftest` (104) + `SimsHardening100` (187 cases) | game logic, world, guards | local_ci + deploy watchdog |
+
+## Novel strategies (why they add signal)
+
+- **Seeded fuzz** — generators are deterministic (`SEED=20261225`, per-tag RNG);
+  a failure message carries its iteration index. Tests assert *properties*:
+  never raises, values in range, detectors fire on generated positives and stay
+  silent on generated word-salad.
+- **Metamorphic testing** — no golden answer needed: `scan_body(text + "\nThanks")`
+  must equal `scan_body(text)`; doubling the weather interval must halve the
+  rate until the clamp; prefixing blank lines must shift line numbers and
+  nothing else; `chunk_digest` is path-invariant and sensitive to first/last
+  byte (and a middle flip is documented as *not* detected — characterization,
+  not a promise).
+- **Chaos** — the fault is injected (corrupt file, failing `os.replace`, zeroed
+  sqlite) and the assertion is the *contract*: fail closed, keep old content,
+  leave no temp file, record the error.
+- **Contracts** — the seam tests: `test_every_test_file_is_wired_into_local_ci`
+  makes an orphaned test file impossible; `test_private_repo_rule_identical_on
+  _both_sides` stops Python and Java guards from drifting apart.
+- **Glitch scan** — the live system already writes evidence (reports, JSONL
+  ledgers, console logs). The scanner turns it into findings. `.md` is prose
+  (dream reports naming a check are not glitches) — signatures apply to
+  artifacts only.
+- **Mutation score** — measures whether the tests would *notice* a bug. Every
+  survivor names a blind spot (`--json` lists op + node idx).
+
+## Running
+
+```bash
+# full Python gate (local_ci does the same list + secret/glitch sweeps)
+python -m pytest -q scripts/test_card_hygiene.py scripts/test_check_model_pins.py \
+  scripts/test_check_ollama_capacity.py scripts/test_claude_commit_watch.py \
+  scripts/test_outbound_gate.py scripts/test_extend_changelog.py scripts/test_weather_pull.py \
+  scripts/test_usb_restore_test.py scripts/test_secret_sweep.py scripts/test_property_fuzz.py \
+  scripts/test_metamorphic.py scripts/test_chaos.py scripts/test_contracts.py \
+  scripts/test_glitch_scan.py scripts/test_mutation_harness.py
+
+# glitch scan on live artifacts (exit 1 on findings)
+python scripts/glitch_scan.py reports logs
+
+# mutation score (opt-in; ~1-2 min; runs in a temp copy, never the live tree)
+python scripts/mutation_harness.py --max-per-module 4
+```
+
+## Rules for new tests
+
+1. Deterministic: seeded RNGs, fixed `now`/`ts`, temp dirs only.
+2. Assert contracts and invariants, not incidental strings.
+3. Never write the live tree; the mutation harness copies into `TemporaryDirectory`.
+4. A new `scripts/test_*.py` must be added to `local_ci.sh` — the contract test enforces it.
+5. Found a real bug while writing a test? Fix the product, keep the test as the proof.
