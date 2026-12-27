@@ -326,6 +326,17 @@ class CommitSweepTests(unittest.TestCase):
         self.assertNotIn(TAILNET_IP, proc.stderr)
         self.assertEqual(self.git("ls-remote", "origin", "main").stdout, before)
 
+    def test_hook_works_with_git_bash_path_conversion_off(self):
+        """The agent runner sets both of these for everything it starts, the heartbeat included."""
+        self.env = dict(self.env, MSYS_NO_PATHCONV="1", MSYS2_ARG_CONV_EXCL="*")
+        self.install_hook()
+        self.commit("a.txt", "one\ntwo\n", "second")
+        self.assertEqual(self.git("push", "-q", "origin", "main").stderr, "")
+        self.commit("reports/w.md", f"host {TAILNET_IP}\n", "report")
+        proc = self.git("push", "-q", "origin", "main", ok=False)
+        self.assertTrue(proc.stderr.startswith("secret_sweep: PUSH BLOCKED, 1 finding(s)"),
+                        proc.stderr)
+
     def test_hook_checks_a_new_branch_only_for_what_the_remote_lacks(self):
         self.commit("a.txt", f"{TAILNET_IP}\n", "already public")
         self.git("push", "-q", "origin", "main")
