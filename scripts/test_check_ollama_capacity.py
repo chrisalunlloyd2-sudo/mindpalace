@@ -247,7 +247,7 @@ class ApiPsTests(unittest.TestCase):
     def test_record_and_read_roundtrip_with_bad_lines(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
-            led = Path(d) / "sub" / "ps.jsonl"
+            led = Path(d) / "sub" / "deep" / "ps.jsonl"   # two missing levels: parents=True is load-bearing
             self.assertIsNotNone(record_ps(["a"], ledger=led, now=100.0))
             self.assertIsNotNone(record_ps([], ledger=led, now=200.0))
             with open(led, "a", encoding="utf-8") as f:
