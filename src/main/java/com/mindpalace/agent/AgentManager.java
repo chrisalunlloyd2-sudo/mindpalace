@@ -635,6 +635,19 @@ public class AgentManager {
             voice(ModelConfig.CHAT_MODEL) + "\n" + prompt, chatLifespan)
             .thenAccept(resp -> {
                 if (resp != null && !resp.isEmpty()) {
+                    // #501: small models parrot the voice kit back verbatim — strip
+                    // kit echoes; count replies/echoes/refusals for weekly rates.
+                    if (telemetry != null) {
+                        telemetry.record(com.mindpalace.backup.Telemetry.CHAT, "reply");
+                        if (VoiceGuard.echoesKit(resp)) {
+                            telemetry.record(com.mindpalace.backup.Telemetry.CHAT, "echo");
+                        }
+                        if (VoiceGuard.isRefusal(resp)) {
+                            telemetry.record(com.mindpalace.backup.Telemetry.CHAT, "refusal");
+                        }
+                    }
+                    resp = VoiceGuard.stripEcho(resp);
+                    if (resp.isEmpty()) return;
                     // #290: guide replies route through the DEDICATED chat
                     // channel; fallback to onToolMessage when the 4-arg
                     // setter was never wired (legacy 3-arg callers).

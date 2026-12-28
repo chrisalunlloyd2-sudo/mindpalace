@@ -602,6 +602,11 @@ def weekly_report(post=True):
     except Exception:
         pass
 
+    try:
+        import voice_rates as vr
+        vr_line = vr.voice_rate_line(vr.voice_rates(MEMDIR / "telemetry.db", since_ms))
+    except Exception:
+        vr_line = "- voice: n/a"
     mlr_line = thrash_alert_line(model_load_rate())
 
     # --- render markdown ---
@@ -625,7 +630,8 @@ def weekly_report(post=True):
             f"- scout activity (latest bot_activity json): visits {visits}, "
             f"unique rooms {rooms}, retirements {rets}\n"
             f"- commits (7d): {commits}\n"
-            f"{mlr_line}\n\n"
+            f"{mlr_line}\n"
+            f"{vr_line}\n\n"
             f"## Phases (NEXT_100_STEPS.md)\n"
             f"| phase | [x] done | [ ] open |\n|---|---|---|\n{phase_lines}\n\n"
             f"## Next steps (queue head)\n{next_lines}\n")

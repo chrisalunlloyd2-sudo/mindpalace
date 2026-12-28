@@ -32,6 +32,7 @@ public final class Telemetry {
     public static final String SHOP     = "shop";
     public static final String CODE     = "code";
     public static final String MISTAKE  = "mistake";
+    public static final String CHAT     = "chat";   // #501 guide-reply telemetry
     public static final String SYSTEM   = "system";
     /** #136 (H46, step 105): quota ledger — one row per completed model call. */
     public static final String QUOTA    = "quota";

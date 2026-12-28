@@ -2268,6 +2268,20 @@ public final class SimsHardening100 {
             } catch (Exception e) { return false; }
         }));
 
+        cs.add(new Case("voice.echoStrippedAndRefusalDetected", () -> {
+            // #501: kit echoes are detected + stripped, refusals detected, normal replies pass.
+            try {
+                String echo = "Rooms near you: repo-a, repo-b. Yes, the museum is east.";
+                boolean echoDetected = com.mindpalace.agent.VoiceGuard.echoesKit(echo);
+                String stripped = com.mindpalace.agent.VoiceGuard.stripEcho(echo);
+                boolean clean = !stripped.contains("Rooms near you:") && stripped.contains("museum is east");
+                boolean refusal = com.mindpalace.agent.VoiceGuard.isRefusal(
+                    "I'm sorry, but I can't continue this conversation as it's in a language that I don't understand");
+                boolean normal = !com.mindpalace.agent.VoiceGuard.isRefusal("Yes, the museum is east.");
+                return echoDetected && clean && refusal && normal;
+            } catch (Exception e) { return false; }
+        }));
+
         return cs;
     }
 }
