@@ -137,6 +137,16 @@ Risks to state plainly: Redox is young and has limited driver and hardware suppo
 path is the supported one. Do not claim "super hardened" until V2 and V5 pass and V6 is clean;
 report each as it lands.
 
+### Architect note (2026-12-28): the computers ARE the real Rust OS
+
+Every in-game computer runs **ViperOS** — not a stub terminal. The OS is the real Rust
+microkernel/userland (Redox-based, section 5) **ported from the game engine's own work**:
+the world model (rooms, graph, KG), the agent loop + BDI, the quorum/vote ledger, the
+telemetry ledger and the never-twice memory DB are the systems it ships with, re-implemented
+in Rust as native userland services. The Java game engine is the reference implementation;
+ViperOS is its port, and the in-game computer block (section 4) is how a player or an agent
+boots, edits and runs it inside `SimWorld` (overlay = guest framebuffer, COW disk per machine).
+
 ## 6. Real hardware and network bridge (gated)
 
 Off by default. To enable a device: owner login must be present (Tailscale `Self` login), the

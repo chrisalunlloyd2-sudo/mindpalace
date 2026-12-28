@@ -41,6 +41,7 @@ public class BloomEffect {
     private float intensity = 0.7f;
     private boolean enabled = true;
 
+    private int blurPasses = 1;   // #502: 1 = original halo, 2-3 = wider soft glow (showcase)
     public BloomEffect(int width, int height) {
         this.width = width;
         this.height = height;
@@ -98,7 +99,13 @@ public class BloomEffect {
             "void main() {\n" +
             "  vec3 c = texture(scene, UV).rgb;\n" +
             "  vec3 b = texture(bloom, UV).rgb;\n" +
-            "  FragColor = vec4(c + b * intensity, 1.0);\n" +
+            "  vec3 col = c + b * intensity;\n" +
+            "  // #502: soft-knee highlight rolloff — bloom no longer clips to flat white\n" +
+            "  vec3 over = max(col - 0.8, vec3(0.0));\n" +
+            "  col = min(col, vec3(0.8)) + over / (1.0 + over * 2.5);\n" +
+            "  // ordered 2x2 dither at 1/255: kills banding in the glow\n" +
+            "  float d = (mod(gl_FragCoord.x, 2.0) + mod(gl_FragCoord.y, 2.0) * 2.0) * 0.25 - 0.375;\n" +
+            "  FragColor = vec4(col + d / 255.0, 1.0);\n" +
             "}\n";
 
         brightShader = new Shader(fullscreenVert, brightFrag, true);
@@ -206,10 +213,18 @@ public class BloomEffect {
         renderPass(brightShader, sceneTex, blurFboA, blurTexA, null);
 
         // 2. Horizontal blur: blurTexA -> blurTexB
-        renderPass(blurShader, blurTexA, blurFboB, blurTexB, new Vector2f(1.0f / width, 0f));
+        float stepX = 1.0f / width, stepY = 1.0f / height;
+        renderPass(blurShader, blurTexA, blurFboB, blurTexB, new Vector2f(stepX, 0f));
 
         // 3. Vertical blur: blurTexB -> blurTexA
-        renderPass(blurShader, blurTexB, blurFboA, blurTexA, new Vector2f(0f, 1.0f / height));
+        renderPass(blurShader, blurTexB, blurFboA, blurTexA, new Vector2f(0f, stepY));
+
+        // 3b. #502: optional extra ping-pong passes widen the halo (showcase).
+        for (int p = 1; p < blurPasses; p++) {
+            float spread = 1.0f + p;
+            renderPass(blurShader, blurTexA, blurFboB, blurTexB, new Vector2f(stepX * spread, 0f));
+            renderPass(blurShader, blurTexB, blurFboA, blurTexA, new Vector2f(0f, stepY * spread));
+        }
 
         // 4. Composite: scene + blurTexA -> screen (must rebind the default
         //    framebuffer — renderPass left blurFboA bound).
@@ -265,6 +280,9 @@ public class BloomEffect {
     public void setThreshold(float t) { threshold = t; }
     public void setIntensity(float i) { intensity = i; }
     public void setEnabled(boolean e) { enabled = e; }
+    /** #502: blur iterations (1..3) — more passes widen and soften the halo. */
+    public void setBlurPasses(int n) { blurPasses = Math.max(1, Math.min(3, n)); }
+    public int getBlurPasses() { return blurPasses; }
     public float getThreshold() { return threshold; }
     public float getIntensity() { return intensity; }
     public boolean isEnabled() { return enabled; }

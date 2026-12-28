@@ -2343,6 +2343,7 @@ public class GameEngine {
     private void toggleBloomShowcase() {
         bloomShowcase = !bloomShowcase;
         if (bloom != null) bloom.setThreshold(bloomShowcase ? SHOWCASE_THRESHOLD : 0.6f);
+        if (bloom != null) bloom.setBlurPasses(bloomShowcase ? 2 : 1);   // #502: wider halo in showcase
         System.out.println("[Bloom] showcase " + (bloomShowcase ? "ON — intensity floor "
             + SHOWCASE_INTENSITY + ", threshold " + SHOWCASE_THRESHOLD : "OFF"));
     }
