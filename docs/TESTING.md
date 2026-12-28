@@ -114,4 +114,6 @@ fires. `.json` files report a parse break once (and again only if it re-breaks);
 scanned incrementally. Silent when clean, one line per NEW finding + SUMMARY when not, exit 0/1/2.
 
 Wired: cron `9c89a5da292d` (30 m, no_agent, `glitch_watch_cron.py`) over `reports/ logs/`; tests
-`scripts/test_glitch_watch.py` (10) are in `local_ci.sh`, the module is the 11th mutation target.
+`scripts/test_glitch_watch.py` (10) are in `local_ci.sh`, the module is the 11th mutation target.**12-27 harness fixes** (found by the weekly mutation-drift watchdog): (a) `_copy_python_tree` now also copies `scripts/hooks/` — `test_secret_sweep`'s git/hook tests (`CommitSweepTests`, 15 tests, ~6 min: 12-32 s each) need `pre-push` in the temp tree, without it the baseline gate failed and secret_sweep could not be scored; (b) the baseline pytest run is wrapped in try/TimeoutExpired (`baseline timed out after Ns`, baseline_failed) instead of crashing the harness; (c) `TARGET_LIMITS = {'scripts/secret_sweep.py': {'timeout': 900}}` + default per-mutant timeout 180→300 s. secret_sweep is still 10/10 but is skipped in the weekly rotation (too slow per run).
+
+

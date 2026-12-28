@@ -41,6 +41,11 @@ TARGETS = [
     ("scripts/claude_commit_watch.py", "scripts/test_claude_commit_watch.py"),
 ]
 
+# Per-target overrides: secret_sweep's git/hook tests take ~6 min a run
+# (15 CommitSweepTests at 12-32 s each), so its baseline needs a longer
+# timeout than the 300 s default.
+TARGET_LIMITS = {"scripts/secret_sweep.py": {"timeout": 900}}
+
 _CMP_FLIP = {
     ast.Eq: (ast.NotEq, "== -> !="),
     ast.NotEq: (ast.Eq, "!= -> =="),
@@ -141,12 +146,20 @@ def _copy_python_tree(dst):
             for f in src.iterdir():
                 if f.is_file():
                     shutil.copy2(f, out / f.name)
+        if sub == "scripts":
+            hooks = src / "hooks"
+            if hooks.is_dir():  # pre-push hook tests (test_secret_sweep) need it
+                hout = out / "hooks"
+                hout.mkdir(exist_ok=True)
+                for f in hooks.iterdir():
+                    if f.is_file():
+                        shutil.copy2(f, hout / f.name)
     for f in ("CHANGELOG.md",):
         if (REPO_ROOT / f).is_file():
             shutil.copy2(REPO_ROOT / f, dst / f)
 
 
-def run_target(module_rel, test_rel, max_mutants=8, timeout=180, python=None):
+def run_target(module_rel, test_rel, max_mutants=8, timeout=300, python=None):
     """Return {"module","total","killed","survived","score"}; total may be capped."""
     python = python or sys.executable
     src_path = REPO_ROOT / module_rel
@@ -167,12 +180,16 @@ def run_target(module_rel, test_rel, max_mutants=8, timeout=180, python=None):
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
         # baseline: the tests must pass on the UNMUTATED copy, or a "kill" proves
         # nothing (a target that fails to collect in the temp tree would score 10/10).
-        base = subprocess.run([python, "-m", "pytest", "-q", "-x", "--no-header", "-p", "no:cacheprovider",
-                               str(Path(td) / test_rel)],
-                              cwd=td, env=env, capture_output=True, text=True, timeout=timeout)
-        if base.returncode != 0:
+        try:
+            base = subprocess.run([python, "-m", "pytest", "-q", "-x", "--no-header", "-p", "no:cacheprovider",
+                                   str(Path(td) / test_rel)],
+                                  cwd=td, env=env, capture_output=True, text=True, timeout=timeout)
+            base_rc, base_out = base.returncode, base.stdout + base.stderr
+        except subprocess.TimeoutExpired:
+            base_rc, base_out = 1, "baseline timed out after %ss" % timeout
+        if base_rc != 0:
             result["baseline_failed"] = True
-            result["baseline_tail"] = (base.stdout + base.stderr).strip().splitlines()[-3:]
+            result["baseline_tail"] = base_out.strip().splitlines()[-3:]
             return result
         for idx, desc, text in mutants:
             target.write_text(text, encoding="utf-8")
@@ -219,7 +236,9 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     targets = [t for t in TARGETS if not args.module or args.module in t[0]]
-    reports = [run_target(m, t, max_mutants=args.max_per_module) for m, t in targets]
+    reports = [run_target(m, t, max_mutants=args.max_per_module,
+                           timeout=TARGET_LIMITS.get(m, {}).get("timeout", 300))
+               for m, t in targets]
 
     if args.json:
         print(json.dumps(reports, indent=1))

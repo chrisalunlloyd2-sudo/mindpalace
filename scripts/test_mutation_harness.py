@@ -107,5 +107,17 @@ class MutationHarnessTests(unittest.TestCase):
             self.assertTrue((mh.REPO_ROOT / test_rel).is_file(), test_rel)
 
 
+    def test_copy_tree_carries_pre_push_hook(self):
+        # the pre-push hook tests in test_secret_sweep need scripts/hooks/pre-push
+        # in the temp copy -- an absent hook made the baseline gate fail (12-27).
+        with tempfile.TemporaryDirectory() as d:
+            mh._copy_python_tree(d)
+            self.assertTrue((Path(d) / "scripts" / "hooks" / "pre-push").is_file())
+
+    def test_target_limits_reference_real_targets(self):
+        names = {m for m, _ in mh.TARGETS}
+        for module in mh.TARGET_LIMITS:
+            self.assertIn(module, names)
+
 if __name__ == "__main__":
     unittest.main()
