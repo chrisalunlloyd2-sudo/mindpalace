@@ -50,9 +50,11 @@ Exit 0 = capacity OK; 1 = drift found (fix the serve env and restart);
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -90,6 +92,102 @@ def api_alive(host):
             return r.status == 200
     except Exception:
         return False
+
+
+def api_ps(host, timeout=3):
+    """Loaded-model names from GET <host>/api/ps; None when the call fails."""
+    try:
+        with urllib.request.urlopen(host.rstrip("/") + "/api/ps", timeout=timeout) as r:
+            if r.status != 200:
+                return None
+            data = json.loads(r.read().decode("utf-8", "replace"))
+    except Exception:
+        return None
+    models = data.get("models") if isinstance(data, dict) else None
+    if not isinstance(models, list):
+        return None
+    names = []
+    for m in models:
+        if not isinstance(m, dict):
+            continue
+        name = m.get("name") or m.get("model")
+        if name and str(name) not in names:
+            names.append(str(name))
+    return names
+
+
+# --- model-load-rate telemetry (#500, NEXT_STEPS 157/158) -------------------
+# /api/ps samples are appended to a small jsonl ledger; callers (the weekly
+# report, this check) turn that into model-loads/hour and distinct-models-in-
+# the-last-hour, alerting above the disk-thrash signature (30 loads/h).
+PS_LEDGER = Path(r"C:/Users/viper/AIGEN_SYS/mindpalace_memory/metrics/ollama_ps.jsonl")
+THRASH_LOADS_PER_HOUR = 30.0
+
+
+def ps_ledger_path(ledger=None):
+    return Path(ledger or os.environ.get("MP_OLLAMA_PS_LEDGER") or PS_LEDGER)
+
+
+def record_ps(names, ledger=None, now=None):
+    """Append one {ts, models} sample to the ps ledger (best-effort)."""
+    rec = {"ts": round(time.time() if now is None else now, 3), "models": list(names)}
+    try:
+        path = ps_ledger_path(ledger)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(rec, separators=(",", ":")) + "\n")
+    except OSError:
+        return None
+    return rec
+
+
+def read_ps_ledger(ledger=None, since=None):
+    """[{ts, models}] from the ledger; bad lines skipped; optional epoch `since`."""
+    try:
+        lines = ps_ledger_path(ledger).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    rows = []
+    for ln in lines:
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        ts, ms = (d.get("ts"), d.get("models")) if isinstance(d, dict) else (None, None)
+        if not isinstance(ts, (int, float)) or not isinstance(ms, list):
+            continue
+        if since is not None and ts < since:
+            continue
+        rows.append({"ts": float(ts), "models": [str(x) for x in ms]})
+    return rows
+
+
+def distinct_models_since(rows, since):
+    """Distinct model names seen in samples with ts >= since."""
+    return {name for r in rows if r["ts"] >= since for name in r["models"]}
+
+
+def distinct_models_last_hour(rows, now=None):
+    """Distinct model names seen in the hour ending at `now` (NEXT_STEPS 158)."""
+    return distinct_models_since(rows, (time.time() if now is None else now) - 3600)
+
+
+def load_events(rows, since=None):
+    """Model-load events: each name that appears in a sample and was not loaded
+    in the previous sample (the first sample's names each count as a load)."""
+    events, prev = 0, set()
+    for r in sorted(rows, key=lambda x: x["ts"]):
+        cur = set(r["models"])
+        if since is None or r["ts"] >= since:
+            events += len(cur - prev)
+        prev = cur
+    return events
+
+
+def loads_per_hour(rows, hours=1.0, now=None):
+    """Average model loads per hour over the trailing `hours` window."""
+    end = time.time() if now is None else now
+    return load_events(rows, since=end - hours * 3600) / max(float(hours), 1e-9)
 
 
 def serve_processes():
@@ -224,6 +322,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo-dir", default=".")
     ap.add_argument("--host", default=DEFAULT_HOST)
+    ap.add_argument("--record-ps", action="store_true",
+                    help="append the /api/ps sample to the model-load ledger (#500)")
     args = ap.parse_args()
 
     roster, values, err = parse_voter_roster(args.repo_dir)
@@ -239,6 +339,11 @@ def main():
               "serve is down or listening elsewhere")
         return 1
     print(f"api alive at {args.host}")
+    ps = api_ps(args.host)
+    if ps is not None:
+        print("api/ps loaded now: %d (%s)" % (len(ps), ", ".join(ps) or "none"))
+        if args.record_ps:
+            record_ps(ps)
 
     procs = serve_processes()
     if procs is None:
@@ -277,6 +382,16 @@ def main():
                   f"MAX_LOADED_MODELS={env.get('OLLAMA_MAX_LOADED_MODELS')} "
                   f"KEEP_ALIVE={env.get('OLLAMA_KEEP_ALIVE')} "
                   f"NUM_PARALLEL={env.get('OLLAMA_NUM_PARALLEL')} >= roster {roster}")
+    if ps is not None:
+        rows = read_ps_ledger()
+        cap = SMALL_MAX_LOADED if small else roster
+        dist = distinct_models_last_hour(rows)
+        if len(dist) > cap:
+            warn = True
+            print("  WARN  - DISTINCT_MODELS_PER_HOUR %d > cap %d: %s"
+                  % (len(dist), cap, ", ".join(sorted(dist))))
+        else:
+            print(f"distinct models last hour: {len(dist)} <= cap {cap}")
     if not checked:
         print(f"DRIFT: no serve process bound to {args.host} found (API answered, "
               "so the owner may be a service we can't read env from) — verify the "

@@ -489,6 +489,37 @@ def bot_metrics():
     return 0
 
 
+def model_load_rate():
+    """(loads_per_hour, distinct_models_7d) from the /api/ps ledger (#500).
+
+    None when there is no ledger yet (the sampler cron writes it every 5 min:
+    ~/AppData/Local/hermes/scripts/ollama_ps_sample.py).
+    """
+    try:
+        import check_ollama_capacity as coc
+    except Exception:
+        return None
+    rows = coc.read_ps_ledger()
+    if not rows:
+        return None
+    since = time.time() - 7 * 86400
+    return coc.loads_per_hour(rows, hours=7 * 24.0), len(coc.distinct_models_since(rows, since))
+
+
+def thrash_alert_line(rate):
+    """Weekly-report line for the model-load rate; alerts above 30/h (step 157)."""
+    if rate is None:
+        return "- model load rate: n/a (no /api/ps ledger)"
+    try:
+        import check_ollama_capacity as coc
+        limit = coc.THRASH_LOADS_PER_HOUR
+    except Exception:
+        limit = 30.0
+    per_hour, distinct = rate
+    alert = (" — **ALERT: above %.0f/h disk-thrash signature**" % limit) if per_hour > limit else ""
+    return "- model load rate: %.1f/h (distinct models 7d: %d)%s" % (per_hour, distinct, alert)
+
+
 def weekly_report(post=True):
     """H50 (NEXT_100_STEPS step 98): weekly project self-report.
 
@@ -571,6 +602,8 @@ def weekly_report(post=True):
     except Exception:
         pass
 
+    mlr_line = thrash_alert_line(model_load_rate())
+
     # --- render markdown ---
     phase_lines = "\n".join(
         f"| {name} | {done} | {todo} |" for name, done, todo in phases) or (
@@ -591,7 +624,8 @@ def weekly_report(post=True):
             f"{'YES' if alive else 'NO' if alive is False else '?'}\n"
             f"- scout activity (latest bot_activity json): visits {visits}, "
             f"unique rooms {rooms}, retirements {rets}\n"
-            f"- commits (7d): {commits}\n\n"
+            f"- commits (7d): {commits}\n"
+            f"{mlr_line}\n\n"
             f"## Phases (NEXT_100_STEPS.md)\n"
             f"| phase | [x] done | [ ] open |\n|---|---|---|\n{phase_lines}\n\n"
             f"## Next steps (queue head)\n{next_lines}\n")

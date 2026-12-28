@@ -14,8 +14,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.check_ollama_capacity import (
     SMALL_MAX_LOADED,
+    THRASH_LOADS_PER_HOUR,
+    api_ps,
     check_env_small,
+    distinct_models_last_hour,
+    distinct_models_since,
+    load_events,
+    loads_per_hour,
     parse_voter_roster,
+    read_ps_ledger,
+    record_ps,
 )
 
 
@@ -192,6 +200,122 @@ class MutationBoundaryTests(unittest.TestCase):
         self.assertFalse(hm({"OLLAMA_HOST": "localhost:11434"}, "http://127.0.0.1:11434"))  # same port, other host
         self.assertFalse(hm({"OLLAMA_HOST": "10.0.0.5:11434"}, "http://127.0.0.1:11434"))
         self.assertFalse(hm({"OLLAMA_HOST": "127.0.0.1:11435"}, "http://127.0.0.1:11434"))  # same host, other port
+
+
+class ApiPsTests(unittest.TestCase):
+    """#500: /api/ps reader + the model-load-rate ledger helpers."""
+
+    def _fake_urlopen(self, payload, status=200, boom=None):
+        class R:
+            def __init__(self):
+                self.status = status
+
+            def read(self):
+                return payload.encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def open_(url, timeout=None):
+            if boom:
+                raise boom
+            open_.url = url
+            return R()
+
+        return open_
+
+    def test_api_ps_parses_name_and_model_fields_and_dedupes(self):
+        from unittest import mock
+        import scripts.check_ollama_capacity as coc
+        payload = '{"models":[{"name":"qwen3:8b"},{"model":"glm-4:9b"},{"name":"qwen3:8b"},{"name":""}, 7]}'
+        with mock.patch.object(coc.urllib.request, "urlopen", self._fake_urlopen(payload)):
+            self.assertEqual(["qwen3:8b", "glm-4:9b"], api_ps("http://127.0.0.1:11434"))
+
+    def test_api_ps_returns_none_on_error_or_bad_shape(self):
+        from unittest import mock
+        import scripts.check_ollama_capacity as coc
+        with mock.patch.object(coc.urllib.request, "urlopen", self._fake_urlopen("", boom=OSError("refused"))):
+            self.assertIsNone(api_ps("http://127.0.0.1:11434"))
+        with mock.patch.object(coc.urllib.request, "urlopen", self._fake_urlopen("[]")):
+            self.assertIsNone(api_ps("http://127.0.0.1:11434"))
+        with mock.patch.object(coc.urllib.request, "urlopen", self._fake_urlopen('{"models":[]}')):
+            self.assertEqual([], api_ps("http://127.0.0.1:11434"))
+
+    def test_record_and_read_roundtrip_with_bad_lines(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            led = Path(d) / "sub" / "ps.jsonl"
+            self.assertIsNotNone(record_ps(["a"], ledger=led, now=100.0))
+            self.assertIsNotNone(record_ps([], ledger=led, now=200.0))
+            with open(led, "a", encoding="utf-8") as f:
+                f.write("not json\n")
+                f.write('{"ts":"x","models":[]}\n')
+            rows = read_ps_ledger(led)
+            self.assertEqual([{"ts": 100.0, "models": ["a"]}, {"ts": 200.0, "models": []}], rows)
+            self.assertEqual([{"ts": 200.0, "models": []}], read_ps_ledger(led, since=150.0))
+            self.assertEqual([], read_ps_ledger(Path(d) / "missing.jsonl"))
+
+    def test_load_events_counts_new_names_including_first_sample(self):
+        rows = [{"ts": 1.0, "models": ["a", "b"]},
+                {"ts": 2.0, "models": ["a", "b", "c"]},   # c is the only new load
+                {"ts": 3.0, "models": ["b"]},             # eviction: not a load
+                {"ts": 4.0, "models": ["a"]}]             # a re-loads
+        self.assertEqual(4, load_events(rows))
+        self.assertEqual(1, load_events(rows, since=3.5))   # window starts at empty prev=row3 set
+
+    def test_distinct_models_last_hour_window_and_since(self):
+        now = 10_000.0
+        rows = [{"ts": now - 7200, "models": ["old"]},
+                {"ts": now - 60, "models": ["a", "b"]},
+                {"ts": now, "models": ["b", "c"]}]
+        self.assertEqual({"a", "b", "c"}, distinct_models_last_hour(rows, now=now))
+        self.assertEqual({"old", "a", "b", "c"}, distinct_models_since(rows, 0))
+        self.assertEqual(set(), distinct_models_since(rows, now + 1))
+
+    def test_loads_per_hour_and_thrash_threshold(self):
+        now = 100_000.0
+        # 2 loads in the last hour -> 2.0/h; the threshold constant is 30/h
+        rows = [{"ts": now - 3600, "models": ["a"]},
+                {"ts": now - 1800, "models": ["b"]}]
+        self.assertAlmostEqual(2.0, loads_per_hour(rows, hours=1.0, now=now))
+        self.assertEqual(30.0, THRASH_LOADS_PER_HOUR)
+        self.assertAlmostEqual(0.0, loads_per_hour([], hours=1.0, now=now))
+
+
+    def test_weekly_report_thrash_line_and_model_load_rate(self):
+        import importlib.util
+        import os
+        import sys
+        import tempfile
+        import time as _t
+        repo = Path(__file__).resolve().parents[1]
+        spec = importlib.util.spec_from_file_location("scout_bot", repo / "scripts" / "scout_bot.py")
+        sb = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sb)
+        sys.path.insert(0, str(repo / "scripts"))   # scout_bot's runtime view
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                led = Path(d) / "ps.jsonl"
+                os.environ["MP_OLLAMA_PS_LEDGER"] = str(led)
+                try:
+                    self.assertIn("n/a", sb.thrash_alert_line(sb.model_load_rate()))
+                    now = _t.time()
+                    record_ps(["a"], ledger=led, now=now - 600)
+                    record_ps(["b"], ledger=led, now=now - 300)
+                    rate = sb.model_load_rate()
+                    self.assertIsNotNone(rate)
+                    self.assertAlmostEqual(2.0 / 168.0, rate[0], places=6)
+                    self.assertEqual(2, rate[1])
+                    self.assertIn("ALERT", sb.thrash_alert_line((60.0, 5)))
+                    self.assertIn("60.0/h", sb.thrash_alert_line((60.0, 5)))
+                    self.assertNotIn("ALERT", sb.thrash_alert_line((1.0, 5)))
+                finally:
+                    os.environ.pop("MP_OLLAMA_PS_LEDGER", None)
+        finally:
+            sys.path.remove(str(repo / "scripts"))
 
 
 if __name__ == "__main__":
