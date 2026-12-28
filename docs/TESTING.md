@@ -85,9 +85,10 @@ Measured on the Python gates; the suite is deterministic and offline.
 | `scripts/check_ollama_capacity.py` | 10/10 | **1.0** | api_alive, serve_processes filters, _host_matches |
 | `scripts/evidence_checker.py` | 10/10 | **1.0** | strict default, status gating, blank fields, commit shape |
 | `scripts/glitch_watch.py` | 10/10 | **1.0** | incremental watchdog: baseline/offset/rotation/repeat state |
+| `scripts/claude_commit_watch.py` | 10/10 | **1.0** | 12-27: 32 tests already kill all sampled mutants |
 | `scripts/weather_pull.py` | 8/10 | **0.8** | 2 survivors are **equivalent mutants** (L121 `v == v and v > 0`: every flipped variant maps to the same intensity through `max(WET_FLOOR, min(1.0, rate/…))`) |
 
-Eleven targets, 110 mutants, **108 killed (0.98)**. `run_target` now runs a
+Twelve targets, 120 mutants, **118 killed (0.983)** (12th target 12-27: claude_commit_watch 10/10). `run_target` now runs a
 **baseline** on the unmutated temp copy first and refuses to score a target
 whose tests fail there (`BASELINE FAILED in temp copy — not scored`), so a
 collection error can no longer masquerade as 10/10.
