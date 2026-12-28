@@ -70,7 +70,8 @@ public class MemoryManager {
         if (db == null) return true;
         try (PreparedStatement ps = db.prepareStatement(
                 "INSERT INTO mistakes(signature, fix, count, last_seen) VALUES(?,?,1,?) "
-                + "ON CONFLICT(signature) DO UPDATE SET count=count+1, last_seen=excluded.last_seen")) {
+                + "ON CONFLICT(signature) DO UPDATE SET count=count+1, last_seen=excluded.last_seen, "
+                + "fix=CASE WHEN COALESCE(mistakes.fix,'')='' THEN excluded.fix ELSE mistakes.fix END")) {
             ps.setString(1, signature);
             ps.setString(2, fix);
             ps.setLong(3, System.currentTimeMillis());

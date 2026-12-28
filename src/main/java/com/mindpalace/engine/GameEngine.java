@@ -7869,6 +7869,54 @@ public class GameEngine {
         }
         if (vetoOk) pass++; else fail++;
 
+        // 61. (#498) never-make-mistakes-twice wiring — a failed tool call records a
+        //     stable signature, a successful retry records the fix, and the next
+        //     identical failure returns "(known fix: ...)".
+        boolean mistakeOk = false;
+        try {
+            Class<?> amc2 = Class.forName("com.mindpalace.agent.AgentManager");
+            Object am2 = amc2.getDeclaredConstructor().newInstance();
+            amc2.getMethod("setSelfTest", boolean.class).invoke(am2, true);
+            java.nio.file.Path mbase = Files.createTempDirectory("mp-selftest-mistake");
+            Files.writeString(mbase.resolve("note.txt"), "original\n");
+            Class<?> rm2 = Class.forName("com.mindpalace.world.Room");
+            Object mroom = rm2.getDeclaredConstructor(String.class).newInstance("selftest-mistake-repo");
+            rm2.getMethod("setLocalPath", String.class).invoke(mroom, mbase.toString());
+            Class<?> bm2 = Class.forName("com.mindpalace.world.Book");
+            Object mbook = bm2.getDeclaredConstructor(String.class, String.class)
+                .newInstance("selftest-mistake", mbase.resolve("book.md").toString());
+            amc2.getMethod("setContext", rm2, bm2).invoke(am2, mroom, mbook);
+            com.mindpalace.backup.MemoryManager mm2 = new com.mindpalace.backup.MemoryManager(mbase.toString());
+            mm2.start();
+            amc2.getMethod("setMemory", com.mindpalace.backup.MemoryManager.class).invoke(am2, mm2);
+            java.lang.reflect.Method execM = amc2.getDeclaredMethod("executeTool",
+                Class.forName("com.mindpalace.agent.OllamaClient$ToolCall"));
+            execM.setAccessible(true);
+            java.lang.reflect.Method sigM = amc2.getDeclaredMethod("mistakeSignature",
+                String.class, String.class, String.class);
+            sigM.setAccessible(true);
+            java.lang.reflect.Constructor<?> tcC = Class.forName("com.mindpalace.agent.OllamaClient$ToolCall")
+                .getDeclaredConstructor(String.class, String.class);
+            String badArgs = "{\"filename\":\"note.txt\",\"old_string\":\"NOT_THERE\",\"new_string\":\"x\"}";
+            String goodArgs = "{\"filename\":\"note.txt\",\"old_string\":\"original\",\"new_string\":\"changed\"}";
+            String fail1 = (String) execM.invoke(am2, tcC.newInstance("edit_file", badArgs));
+            String sig = (String) sigM.invoke(null, "edit_file", "note.txt", fail1);
+            boolean recorded = mm2.lookupFix(sig) != null;
+            String ok1 = (String) execM.invoke(am2, tcC.newInstance("edit_file", goodArgs));
+            String fix = mm2.lookupFix(sig);
+            boolean fixRecorded = fix != null && fix.contains("retry succeeded");
+            String fail2 = (String) execM.invoke(am2, tcC.newInstance("edit_file", badArgs));
+            boolean hintShown = fail2 != null && fail2.contains("(known fix: retry succeeded");
+            mistakeOk = recorded && ok1 != null && ok1.contains("edited") && fixRecorded && hintShown;
+            mm2.stop();
+            if (!mistakeOk) System.out.println("  fail1=" + fail1 + " ok1=" + ok1 + " fix=" + fix + " fail2=" + fail2);
+        } catch (Exception e) {
+            System.out.println("FAIL never-twice mistakes wiring: "
+                + e.getClass().getSimpleName() + " " + e.getMessage());
+        }
+        System.out.println((mistakeOk ? "PASS" : "FAIL") + " never-twice mistakes wiring (#498)");
+        if (mistakeOk) pass++; else fail++;
+
         // 60b. (#287) agent branch gate — the tool loop's GitHub writes land on
         //      agent/yyyyMMdd, never the default branch (step 97's rule, LAW now
         //      that a push path exists). Real executeTool path with a recording

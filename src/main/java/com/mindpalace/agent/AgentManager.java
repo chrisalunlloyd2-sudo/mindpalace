@@ -1629,7 +1629,65 @@ public class AgentManager {
     }
 
     /** Execute a single tool call against the current room's repo. */
+    /** #498: last failed tool call — signature + its tool:file target (retry->fix). */
+    private volatile String lastToolFailureSig = null;
+    private volatile String lastToolFailureTarget = null;
+
+    /** #498: stable mistake signature — tool + file + first line of the failure text. */
+    static String mistakeSignature(String tool, String filename, String message) {
+        String first = message == null ? "" : message.split("\\R", 2)[0].trim();
+        if (first.length() > 90) first = first.substring(0, 90);
+        return tool + ":" + (filename == null || filename.isEmpty() ? "-" : filename) + ":" + first;
+    }
+
+    /** #498: True when an executeTool() return reads as a failure. */
+    static boolean toolOutcomeFailed(String out) {
+        if (out == null || out.isEmpty()) return true;
+        return out.startsWith("tool error:") || out.startsWith("read failed") || out.startsWith("edit failed")
+            || out.startsWith("create failed") || out.startsWith("delete failed")
+            || out.startsWith("edit refused") || out.startsWith("create refused") || out.startsWith("delete refused")
+            || out.startsWith("never-twice:") || out.startsWith("path escapes repo")
+            || out.startsWith("missing filename") || out.startsWith("unknown tool")
+            || out.contains("vetoed by quorum");
+    }
+
+    /** #498: never-make-mistakes-twice wrapper around executeTool. */
     private String executeTool(OllamaClient.ToolCall call) {
+        return noteToolOutcome(call, executeToolOnce(call));
+    }
+
+    /** #498: a failed call records its signature (and returns a known fix when one
+     *  exists); a following success on the same tool+file records what fixed it. */
+    private String noteToolOutcome(OllamaClient.ToolCall call, String out) {
+        if (memory == null) return out;
+        String filename = null;
+        try {
+            JsonObject args = gson.fromJson(call.arguments, JsonObject.class);
+            if (args != null && args.has("filename")) filename = args.get("filename").getAsString();
+        } catch (Exception ignored) {}
+        String target = call.name + ":" + filename;
+        if (toolOutcomeFailed(out)) {
+            String sig = mistakeSignature(call.name, filename, out);
+            String known = memory.lookupFix(sig);
+            memory.recordMistake(sig, known == null ? "" : known);
+            lastToolFailureSig = sig;
+            lastToolFailureTarget = target;
+            if (known != null && !known.isEmpty() && !out.contains("known fix")) {
+                return out + " (known fix: " + known + ")";
+            }
+            return out;
+        }
+        String prevSig = lastToolFailureSig;
+        if (prevSig != null && target.equals(lastToolFailureTarget)) {
+            memory.recordMistake(prevSig, "retry succeeded with corrected args: "
+                + (call.arguments == null ? "" : call.arguments));
+        }
+        lastToolFailureSig = null;
+        lastToolFailureTarget = null;
+        return out;
+    }
+
+    private String executeToolOnce(OllamaClient.ToolCall call) {
         // Single read: currentRoom changing mid-call must not misattribute a
         // file op to the wrong repo (the issue's double-read race, #106).
         Room room = currentRoom;
