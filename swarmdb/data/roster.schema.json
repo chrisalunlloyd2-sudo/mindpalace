@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "title": "agent roster entry = the record envelope plus the agent fields below (one JSON object per line)",
+  "note": "SPEC-UNREAD: format picked in the drive message (JSONL, one record per agent); registry.jsonl conventions could not be read here, so the envelope (id, ts, regions, source) is reused",
+  "extra_fields": {
+    "name":           {"type": "string", "required": true, "min_len": 1, "max_len": 48, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+    "role":           {"type": "string", "required": true, "min_len": 1, "max_len": 200},
+    "lane":           {"type": "string", "required": true, "min_len": 1, "max_len": 64},
+    "stores_read":    {"type": "store_list", "required": true},
+    "stores_deposit": {"type": "store_list", "required": true},
+    "status":         {"type": "enum", "required": true, "values": ["proposed", "active", "paused", "retired"]},
+    "aliases":        {"type": "string_list", "required": false}
+  },
+  "unique": ["name", "id"],
+  "needs_a_store": "stores_read and stores_deposit may not both be empty"
+}
