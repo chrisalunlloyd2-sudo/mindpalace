@@ -48,7 +48,7 @@ contracts**, **live-artifact glitch scanning**, and **mutation testing**.
 ```bash
 # full Python gate (local_ci does the same list + secret/glitch sweeps)
 python -m pytest -q scripts/test_card_hygiene.py scripts/test_check_model_pins.py \
-  scripts/test_check_ollama_capacity.py scripts/test_ollama_loads.py scripts/test_claude_commit_watch.py \
+  scripts/test_check_ollama_capacity.py scripts/test_ollama_loads.py scripts/test_slot_watch.py scripts/test_gate_cert.py scripts/test_claude_commit_watch.py \
   scripts/test_outbound_gate.py scripts/test_extend_changelog.py scripts/test_weather_pull.py \
   scripts/test_usb_restore_test.py scripts/test_secret_sweep.py scripts/test_property_fuzz.py \
   scripts/test_metamorphic.py scripts/test_chaos.py scripts/test_contracts.py \
