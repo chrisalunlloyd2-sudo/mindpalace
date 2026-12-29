@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "title": "swarmdb record envelope: every record in every store carries these",
+  "unknown_fields": "reject",
+  "fields": {
+    "id":      {"type": "string", "required": true, "min_len": 1, "max_len": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@/-]*$"},
+    "ts":      {"type": "int", "required": true, "min": 946684800, "max": 4102444800, "unit": "epoch seconds, UTC"},
+    "regions": {"type": "region_list", "required": true, "min_items": 1, "max_items": 8, "unique": true},
+    "source":  {"type": "string", "required": true, "min_len": 1, "max_len": 64, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"},
+    "weight":  {"type": "float", "required": "per_store", "min": 0.0, "max": 1.0},
+    "kind":    {"type": "string", "required": false, "min_len": 1, "max_len": 32},
+    "body":    {"type": "string", "required": false, "max_len": 8000},
+    "meta":    {"type": "object", "required": false}
+  }
+}

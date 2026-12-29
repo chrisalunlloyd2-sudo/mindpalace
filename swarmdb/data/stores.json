@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "note": "SPEC-UNREAD: the holds/query rows are picks from the drive message; reconcile against the multi-db spec table and edit this file, not the code",
+  "writers": ["dispenser", "dbwarden", "actionlog", "rememberwhen"],
+  "pragmas": {"journal_mode": "WAL", "synchronous": "NORMAL", "busy_timeout_ms": 5000, "wal_autocheckpoint_pages": 1000, "foreign_keys": "ON"},
+  "hold_threshold_ms": 250,
+  "common_tables": [
+    "CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY, ts INTEGER NOT NULL, source TEXT NOT NULL, weight REAL, kind TEXT, body TEXT, meta TEXT)",
+    "CREATE TABLE IF NOT EXISTS record_regions (record_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE, region TEXT NOT NULL, PRIMARY KEY (record_id, region))",
+    "CREATE INDEX IF NOT EXISTS idx_regions_region ON record_regions(region, record_id)",
+    "CREATE INDEX IF NOT EXISTS idx_records_ts ON records(ts)",
+    "CREATE INDEX IF NOT EXISTS idx_records_source ON records(source, ts)",
+    "CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+  ],
+  "stores": {
+    "gemstore": {
+      "file": "gemstore.sqlite", "weight": "required", "pick": true,
+      "holds": "curated gems: durable findings and decisions, one record each",
+      "query_surface": ["by_region", "top_weight", "recent"],
+      "extra_tables": []
+    },
+    "giststore": {
+      "file": "giststore.sqlite", "weight": "optional", "pick": true,
+      "holds": "gists: short shared posts, region-tagged",
+      "query_surface": ["by_region", "by_source", "recent"],
+      "extra_tables": []
+    },
+    "nmctstore": {
+      "file": "nmctstore.sqlite", "weight": "optional", "pick": true,
+      "holds": "region-tagged traces (spec unread: the meaning of nmct is not known here; generic envelope only)",
+      "query_surface": ["by_region", "by_source", "recent"],
+      "extra_tables": []
+    },
+    "scriptstore": {
+      "file": "scriptstore.sqlite", "weight": "none", "pick": true,
+      "holds": "procedures and their helpers, versioned, one record per version",
+      "query_surface": ["by_name", "by_region", "latest_version"],
+      "extra_tables": [
+        "CREATE TABLE IF NOT EXISTS script_versions (record_id TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE, name TEXT NOT NULL, version INTEGER NOT NULL, sha256 TEXT NOT NULL, UNIQUE (name, version))"
+      ]
+    },
+    "rememberwhen": {
+      "file": "rememberwhen.sqlite", "weight": "required", "pick": true,
+      "holds": "time-decaying memory: weight halves per class half-life, refreshed on access, pruned at a floor and a hard cap",
+      "query_surface": ["by_region", "top_effective_weight", "due_for_prune"],
+      "extra_tables": [
+        "CREATE TABLE IF NOT EXISTS memory_state (record_id TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE, class TEXT NOT NULL, w0 REAL NOT NULL, last_access_ts INTEGER NOT NULL, access_count INTEGER NOT NULL DEFAULT 0)",
+        "CREATE INDEX IF NOT EXISTS idx_memory_class ON memory_state(class)"
+      ]
+    },
+    "actionstore": {
+      "file": "actionstore.sqlite", "weight": "none", "pick": true,
+      "holds": "append-only log of every dispense, deposit, maintenance and slow-holder event: who, regions, count, store",
+      "query_surface": ["by_who", "by_verb", "recent", "slow_holders"],
+      "extra_tables": [
+        "CREATE INDEX IF NOT EXISTS idx_actions_kind ON records(kind, ts)"
+      ]
+    }
+  }
+}
