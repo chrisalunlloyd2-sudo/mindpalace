@@ -1428,10 +1428,38 @@ public class AgentManager {
         // #102: the round inherits the quorum verdict — APPROVED gets the full
         // toolset, otherwise it is capped at read_file (cheaper and keeps the
         // loop alive while still gating writes).
-        final boolean ok = approvedOnly;
         lastToolActions = null;  // stale from a previous cycle is worse than none
-        modelScheduler.submitToolRound(() -> executeToolRound(context, ok));
+        queueToolRound(context, approvedOnly);
     }
+
+    private void queueToolRound(String context, boolean writesApproved) {
+        final long queuedAt = System.nanoTime();
+        traceToolRound("tool-round-queued", "ahead=" + modelScheduler.getQueueDepth());
+        modelScheduler.submitToolRound(() -> executeToolRound(context, writesApproved, queuedAt));
+    }
+
+    /**
+     * #498: every tool round leaves one "queued" and one "done" record. Before this, a round that never got its
+     * turn and a round whose model never answered were both silent. Counts, times and fixed words only: no repo
+     * or file names, no prompt or model text.
+     */
+    private void traceToolRound(String event, String detail) {
+        log("[AgentManager] " + event + " " + detail);
+        if (telemetry != null) telemetry.record(com.mindpalace.backup.Telemetry.AGENT, event, detail);
+    }
+
+    /** OllamaClient turns every timeout, refused connection and HTTP error into null content. */
+    private static String toolRoundOutcome(OllamaClient.ToolResult tr) {
+        if (tr != null && !tr.toolCalls.isEmpty()) return "calls=" + tr.toolCalls.size();
+        if (tr == null || tr.content == null) return "no-reply";
+        return tr.content.isEmpty() ? "empty-reply" : "text-only";
+    }
+
+    private static long msSince(long nanos) { return (System.nanoTime() - nanos) / 1_000_000L; }
+
+    /** #498 selftest seams: queue a round without a room, or run one on the calling thread. */
+    public void queueToolRoundForTest(String context) { queueToolRound(context, false); }
+    public void runToolRoundForTest(String context) { executeToolRound(context, false, System.nanoTime()); }
 
     /** Model for a tool round: the routed model when Ollama reports tool support, else TOOL_MODEL (#144). */
     private String toolRoundModel() {
@@ -1468,7 +1496,11 @@ public class AgentManager {
      * On completion it directly invokes the critic (runCritic) as a
      * continuation, replacing the old autonomousCycle 2.5s sleep-poll (F4/D9).
      */
-    private void executeToolRound(String context, boolean writesApproved) {
+    private void executeToolRound(String context, boolean writesApproved, long queuedAt) {
+        final long waitedMs = msSince(queuedAt);
+        final long startedAt = System.nanoTime();
+        long modelMs = -1;          // -1 = the model was never asked
+        String outcome = "error";   // replaced only where the round ends normally
         try {
             // #144: the router picks by complexity, but tiers like tinyllama/phi/phi3 have no
             // native tool calling and would silently no-op. Tool rounds use a model that
@@ -1488,8 +1520,10 @@ public class AgentManager {
 
             // #400/#401: the lane flag rides with the round — trivial rounds are capped.
             // step 193: the CODE lane's elected adapter (when imported + active) rides the wire.
+            final long askedAt = System.nanoTime();
             OllamaClient.ToolResult tr = ollama.chatWithTools(toolModel, msgs, roundTools, flashLaneActive,
                 liveAdapterOverride(com.mindpalace.agent.sims.AdapterType.CODE));
+            modelMs = msSince(askedAt);
             // #130: the round just burned real GPU time — tax it (Explorer's
             // wallet, the same participant #97 awards tool rounds to).
             if (tr != null) {
@@ -1499,6 +1533,7 @@ public class AgentManager {
                 if (tr != null && tr.content != null && !tr.content.isEmpty()) {
                     emit(onToolMessage, "[Tool] " + tr.content);
                 }
+                outcome = toolRoundOutcome(tr);
                 return;  // nothing happened → lastToolActions stays null (H01 skip)
             }
 
@@ -1569,12 +1604,17 @@ public class AgentManager {
             // #102 (F4/D9): the critic is invoked HERE, as a continuation of the
             // completed round — the actions are guaranteed published, no 2.5s
             // sleep-and-poll on a scheduler thread that almost never won the race.
+            outcome = toolRoundOutcome(tr);
             runCritic(lastToolActions);
         } catch (Exception e) {
             log("[AgentManager] tool loop error: " + e.getMessage());
             // Even a failed round ends with an empty action sheet — pass it on
             // so the critic decision ("skip, nothing to review") stays honest.
             runCritic(null);
+        } finally {
+            // finally, not catch: an Error would end the scheduler's only worker without a word.
+            traceToolRound("tool-round", outcome + " waited=" + waitedMs + "ms model=" + modelMs
+                + "ms total=" + msSince(startedAt) + "ms");
         }
     }
 

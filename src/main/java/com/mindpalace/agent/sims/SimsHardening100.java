@@ -1861,6 +1861,92 @@ public final class SimsHardening100 {
             } catch (Exception e) { return false; }
         }));
 
+        // ── #498: a tool round can no longer end without a trace ──
+        cs.add(new Case("toolround.everyRoundLeavesATrace", () -> {
+            // Loopback stub instead of Ollama; the reply under test is swapped per round. The scheduler is stopped
+            // first, so rounds run on this thread and queued ones stay queued.
+            final String marker = "zq-private-marker";
+            final int[] status = {200};
+            final String[] message = {""};
+            com.sun.net.httpserver.HttpServer stub = null;
+            com.mindpalace.backup.Telemetry t = null;
+            com.mindpalace.agent.AgentManager am = null;
+            java.nio.file.Path tmp = null;
+            try {
+                stub = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+                stub.createContext("/api/chat", ex -> {
+                    ex.getRequestBody().readAllBytes();
+                    byte[] body = ("{\"message\":" + message[0] + ",\"done\":true}")
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    ex.sendResponseHeaders(status[0], body.length);
+                    try (var out = ex.getResponseBody()) { out.write(body); }
+                });
+                stub.start();
+                System.setProperty("mindpalace.ollama.base", "http://127.0.0.1:" + stub.getAddress().getPort());
+                tmp = java.nio.file.Files.createTempDirectory("toolround-gate");
+                t = new com.mindpalace.backup.Telemetry(tmp, 0L);
+                am = new com.mindpalace.agent.AgentManager();
+                am.getScheduler().shutdown();
+                am.setTelemetry(t);
+                java.util.List<String> console = new java.util.ArrayList<>();
+                am.setCallbacks(m -> { }, m -> { }, console::add);
+
+                // Queued, never run: "queued" rows only, and the number ahead grows.
+                am.queueToolRoundForTest(marker);
+                am.queueToolRoundForTest(marker);
+                java.util.List<String[]> rows = t.byCategory(com.mindpalace.backup.Telemetry.AGENT);
+                boolean starved = rows.size() == 2
+                    && "tool-round-queued".equals(rows.get(0)[1]) && "ahead=0".equals(rows.get(0)[2])
+                    && "tool-round-queued".equals(rows.get(1)[1]) && "ahead=1".equals(rows.get(1)[2]);
+
+                String[][] rounds = {
+                    {"200", "{\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"read_file\","
+                        + "\"arguments\":{\"filename\":\"" + marker + "\"}}}]}", "calls=1 "},
+                    {"200", "{\"content\":\"" + marker + "\"}", "text-only "},
+                    {"200", "{\"content\":\"\"}", "empty-reply "},
+                    {"500", "{}", "no-reply "},
+                };
+                boolean outcomes = true;
+                for (String[] r : rounds) {
+                    status[0] = Integer.parseInt(r[0]);
+                    message[0] = r[1];
+                    int before = t.byCategory(com.mindpalace.backup.Telemetry.AGENT).size();
+                    am.runToolRoundForTest(marker);
+                    rows = t.byCategory(com.mindpalace.backup.Telemetry.AGENT);
+                    String[] last = rows.get(rows.size() - 1);
+                    outcomes &= rows.size() == before + 1 && "tool-round".equals(last[1])
+                        && last[2].startsWith(r[2])
+                        && last[2].matches("\\S+ waited=\\d+ms model=\\d+ms total=\\d+ms");
+                }
+
+                // Even an Error, which no catch in the round stops, is reported on its way out.
+                am.setCallbacks(m -> { throw new AssertionError("boom"); }, m -> { }, console::add);
+                status[0] = 200;
+                message[0] = "{\"content\":\"" + marker + "\"}";
+                boolean escaped = false;
+                try { am.runToolRoundForTest(marker); } catch (AssertionError boom) { escaped = true; }
+                rows = t.byCategory(com.mindpalace.backup.Telemetry.AGENT);
+                String[] died = rows.get(rows.size() - 1);
+                boolean errorReported = escaped && "tool-round".equals(died[1]) && died[2].startsWith("error ");
+
+                boolean clean = rows.stream().noneMatch(r -> r[2].contains(marker));
+                boolean logged = console.stream().filter(l -> l.contains("] tool-round")).count() == rows.size();
+                return starved && outcomes && errorReported && clean && logged;
+            } catch (Exception e) {
+                return false;
+            } finally {
+                if (am != null) am.getScheduler().shutdown();
+                if (t != null) t.stop();
+                if (stub != null) stub.stop(0);
+                System.clearProperty("mindpalace.ollama.base");
+                if (tmp != null) {
+                    java.io.File[] left = tmp.toFile().listFiles();
+                    if (left != null) for (java.io.File f : left) f.delete();
+                    tmp.toFile().delete();
+                }
+            }
+        }));
+
         // ── #449: poster quad letterbox-fits the SOURCE image aspect ratio ──
         cs.add(new Case("poster.fitQuadMatchesSourceAspect", () -> {
             // Pure math gate (no GL). The slot is 1.9 x 0.6 (aspect 3.1667):
