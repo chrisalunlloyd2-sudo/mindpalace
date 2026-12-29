@@ -2282,6 +2282,42 @@ public final class SimsHardening100 {
             } catch (Exception e) { return false; }
         }));
 
+        cs.add(new Case("memory.mistakeRecordedAndRetryFix", () -> {
+            // #498: a failed executeTool records a signature; the successful retry
+            // records the fix; the next identical failure returns "(known fix: ...)".
+            try {
+                java.nio.file.Path b = java.nio.file.Files.createTempDirectory("mp-hard-498");
+                java.nio.file.Files.writeString(b.resolve("note.txt"), "original\n");
+                com.mindpalace.world.Room room = new com.mindpalace.world.Room("hard-498-repo");
+                room.setLocalPath(b.toString());
+                com.mindpalace.world.Book book = new com.mindpalace.world.Book("hard-498",
+                    b.resolve("book.md").toString());
+                com.mindpalace.agent.AgentManager am = new com.mindpalace.agent.AgentManager();
+                am.setSelfTest(true);
+                am.setContext(room, book);
+                com.mindpalace.backup.MemoryManager mm =
+                    new com.mindpalace.backup.MemoryManager(b.toString());
+                mm.start();
+                am.setMemory(mm);
+                java.lang.reflect.Method ex = com.mindpalace.agent.AgentManager.class
+                    .getDeclaredMethod("executeTool", com.mindpalace.agent.OllamaClient.ToolCall.class);
+                ex.setAccessible(true);
+                String bad = "{\"filename\":\"note.txt\",\"old_string\":\"NOPE\",\"new_string\":\"x\"}";
+                String good = "{\"filename\":\"note.txt\",\"old_string\":\"original\",\"new_string\":\"changed\"}";
+                com.mindpalace.agent.OllamaClient.ToolCall cBad =
+                    new com.mindpalace.agent.OllamaClient.ToolCall("edit_file", bad);
+                com.mindpalace.agent.OllamaClient.ToolCall cGood =
+                    new com.mindpalace.agent.OllamaClient.ToolCall("edit_file", good);
+                String f1 = (String) ex.invoke(am, cBad);
+                String ok1 = (String) ex.invoke(am, cGood);
+                String f2 = (String) ex.invoke(am, cBad);
+                mm.stop();
+                return f1 != null && f1.contains("old_string not found")
+                    && ok1 != null && ok1.contains("edited")
+                    && f2 != null && f2.contains("(known fix: retry succeeded");
+            } catch (Exception e) { return false; }
+        }));
+
         return cs;
     }
 }
