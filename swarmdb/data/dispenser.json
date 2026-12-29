@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "note": "SPEC-UNREAD: the budget, recency half-life and body limits are picks; edit this file, not the code",
+  "token_budget": 800,
+  "chars_per_token": 4,
+  "min_budget_tokens": 40,
+  "top_bodies": 3,
+  "body_max_chars": 320,
+  "recency_half_life_s": 604800,
+  "default_weight": 0.5,
+  "candidates_per_store": 100,
+  "stores_default": ["gemstore", "giststore"],
+  "max_context_regions": 3
+}
