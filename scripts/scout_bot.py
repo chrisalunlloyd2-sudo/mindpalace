@@ -533,13 +533,43 @@ def model_load_lines(now=None):
     return "\n".join(ollama_loads.report_lines(hours, now, ollama_loads.age_problem(log, now)))
 
 
+def git_pulse(today, repo=None, run=subprocess.run):
+    """Commits in the last 7 days as (count, why). count is None when git could not be read, with a short
+    reason that names no path (#509): an unreadable log used to look like 0 commits in the weekly report."""
+    why = ""
+    try:
+        r = run(["git", "-C", str(repo or REPO), "log", "--oneline",
+                 f"--since={today - timedelta(days=7):%Y-%m-%d}"], capture_output=True,
+                text=True, timeout=30)
+        if r.returncode == 0:
+            return len(r.stdout.strip().splitlines()), ""
+        why = f"git log exit code {r.returncode}"
+    except subprocess.TimeoutExpired:
+        why = "git log timed out after 30 s"
+    except FileNotFoundError:
+        why = "git not found"
+    except Exception as e:
+        why = f"git log failed: {type(e).__name__}"
+    print("git pulse: git log unreadable (" + why + ")")
+    return None, why
+
+
+def commits_line(commits, why):
+    """The report line: the count, or n/a with the reason when the log could not be read."""
+    if commits is None:
+        return f"- commits (7d): n/a ({why})"
+    return f"- commits (7d): {commits}"
+
+
 def weekly_report(post=True):
     """H50 (NEXT_100_STEPS step 98): weekly project self-report.
 
     Rolls up: telemetry event counts over the last 7 days (APPROVED/REJECTED
     quorum, agent cycles, DePIN credits, boots), roadmap phase completion from
     NEXT_100_STEPS.md checkboxes, the next 5 queued steps, and a git pulse
-    (commits/pushes in the window). Writes reports/2026-Www.md in-repo and
+    (commits in the window; an unreadable git log says n/a with a reason, never
+    0). A pushes count is NOT reported: the only source, the task log's DONE lines,
+    carries no timestamp (#509). Writes reports/2026-Www.md in-repo and
     posts the same content to step-log issue #9. Weekly-guarded so cron
     callers stay safe. Quota-free (no LLM)."""
     today = datetime.now()
@@ -585,15 +615,8 @@ def weekly_report(post=True):
                 if re.search(r"\((\d+)", p[0]) else 0)
 
     # --- git pulse (7d) ---
-    commits = pushes = 0
-    try:
-        r = subprocess.run(
-            ["git", "-C", str(REPO), "log", "--oneline",
-             f"--since={today - timedelta(days=7):%Y-%m-%d}"], capture_output=True,
-            text=True, timeout=30)
-        commits = len(r.stdout.strip().splitlines()) if r.returncode == 0 else 0
-    except Exception:
-        pass
+    commits, commits_why = git_pulse(today)
+    pushes = 0   # not reported (#509): the DONE lines below carry no timestamp, so this cannot be a 7-day count
     try:
         sync_log = (REPO / ".." / ".." / "todo_management" / "task_watch.log")
         if sync_log.exists():
@@ -642,7 +665,7 @@ def weekly_report(post=True):
             f"{'YES' if alive else 'NO' if alive is False else '?'}\n"
             f"- scout activity (latest bot_activity json): visits {visits}, "
             f"unique rooms {rooms}, retirements {rets}\n"
-            f"- commits (7d): {commits}\n"
+            f"{commits_line(commits, commits_why)}\n"
             f"{mlr_line}\n"
             f"{model_load_lines(today)}\n"
             f"{vr_line}\n\n"

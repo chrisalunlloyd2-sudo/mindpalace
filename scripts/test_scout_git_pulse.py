@@ -7,10 +7,12 @@ import contextlib
 import io
 import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -97,6 +99,39 @@ class Line(unittest.TestCase):
         src = (Path(__file__).resolve().parent / "scout_bot.py").read_text(encoding="utf-8")
         self.assertIn("commits_line(commits, commits_why)", src)
         self.assertNotIn('f"- commits (7d): {commits}\\n"', src, "the old unconditional line must be gone")
+
+
+class ReportEndToEnd(unittest.TestCase):
+    """weekly_report() itself, in a temp folder (REPO, MEMDIR and METRICS_DIR patched): the line that reaches the report file."""
+
+    def report(self, pulse_result):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            (td / "reports").mkdir()
+            with mock.patch.object(scout_bot, "REPO", td), mock.patch.object(scout_bot, "MEMDIR", td), \
+                    mock.patch.object(scout_bot, "METRICS_DIR", td / "m"), \
+                    mock.patch.object(scout_bot, "game_alive", lambda: None), \
+                    mock.patch.object(scout_bot, "model_load_lines", lambda now=None: "- model loads: stub"), \
+                    mock.patch.object(scout_bot, "model_load_rate", lambda: None), \
+                    mock.patch.object(scout_bot, "thrash_alert_line", lambda r: "- thrash: stub"), \
+                    mock.patch.object(scout_bot, "git_pulse", lambda today, **k: pulse_result):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    scout_bot.weekly_report(post=False)
+                files = list((td / "reports").glob("*.md"))
+                self.assertEqual(1, len(files))
+                return files[0].read_text(encoding="utf-8")
+
+    def test_an_unreadable_git_log_reaches_the_report_as_n_a(self):
+        body = self.report((None, "git log timed out after 30 s"))
+        self.assertIn("- commits (7d): n/a (git log timed out after 30 s)", body)
+        self.assertNotIn("- commits (7d): 0", body)
+
+    def test_a_good_read_is_unchanged_in_the_report(self):
+        body = self.report((51, ""))
+        self.assertIn("- commits (7d): 51\n", body)
+
+    def test_no_pushes_line_is_invented(self):
+        self.assertNotIn("pushes (7d)", self.report((3, "")))
 
 
 class Docstring(unittest.TestCase):
