@@ -275,6 +275,19 @@ def private_repo_names():
     return sorted({n.lower() for n in names if isinstance(n, str) and len(n) >= 3})
 
 
+# Freshness of the sweep's private-name list (#472). STUB for the red step: never refuses.
+NAMES_MAX_AGE_ENV = "MINDPALACE_PRIVATE_NAMES_MAX_AGE_DAYS"
+NAMES_MAX_AGE_DAYS = 7
+
+
+def _today():
+    return datetime.date.today()
+
+
+def private_names_freshness(today=None):
+    return None
+
+
 def approvals_path():
     """Approvals file: env override, else the repo default."""
     return Path(os.environ.get(APPROVALS_ENV) or DEFAULT_APPROVALS)
@@ -544,6 +557,10 @@ def main(argv):
             findings.append({"category": "private_repo", "severity": "blocker",
                              "rule": "no-private-repo-list", "line": 1,
                              "preview": "", "length": 0})
+        if d.get("channel", channel).startswith("github"):
+            stale = private_names_freshness()
+            if stale:
+                findings.append(stale)
         digest = draft_digest(d)
         approved = digest in approvals
         # #429 (FINDING-R): the bump-rate guard is LIVE here — a repeat ask to
