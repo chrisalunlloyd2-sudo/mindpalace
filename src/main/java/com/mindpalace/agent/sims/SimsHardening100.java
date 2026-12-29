@@ -62,6 +62,35 @@ public final class SimsHardening100 {
 
     // ── case helpers ────────────────────────────────────────────────────────
 
+    private static final float NPC_DT = 1f / 120f; // GameEngine.PHYSICS_DT
+
+    /** #467: rooms and hallways as the game lays them out, with the graph the bots walk on. */
+    private record NpcWorld(List<com.mindpalace.world.Room> rooms, List<com.mindpalace.world.Hallway> halls,
+                            com.mindpalace.agent.KnowledgeGraph kg) {}
+
+    private static NpcWorld npcWorld(int n) {
+        List<com.mindpalace.world.Room> rooms = new ArrayList<>();
+        for (int i = 0; i < n; i++) rooms.add(new com.mindpalace.world.Room("room-" + i));
+        List<com.mindpalace.world.Hallway> halls = new ArrayList<>();
+        com.mindpalace.world.RoomLayout.CORRIDOR.layout(rooms, halls);
+        com.mindpalace.agent.KnowledgeGraph kg = new com.mindpalace.agent.KnowledgeGraph();
+        kg.build(rooms);
+        return new NpcWorld(rooms, halls, kg);
+    }
+
+    /** At standing height on some floor, and between that hallway's walls and ends. */
+    private static boolean inHallway(org.joml.Vector3f p, List<com.mindpalace.world.Hallway> halls) {
+        for (com.mindpalace.world.Hallway h : halls)
+            if (Math.abs(p.y - 1f - h.getStart().y) < 0.05f) return Math.abs(p.x) < 1.4f && p.z > h.getStart().z && p.z < h.getEnd().z;
+        return false;
+    }
+
+    /** The message carries what a replay needs: world size, seed, tick and position. */
+    private static void npcMust(boolean ok, String what, int rooms, long seed, int tick, com.mindpalace.entity.AgentNPC n) {
+        if (!ok) throw new IllegalStateException(what + " rooms=" + rooms + " seed=" + seed + " " + n.getRole()
+            + " tick=" + tick + " " + n.getState() + " pos=" + n.getPosition());
+    }
+
     private static boolean isFinite01(double d) {
         return !Double.isNaN(d) && !Double.isInfinite(d) && d >= 0.0 && d <= 1.0;
     }
@@ -2247,6 +2276,80 @@ public final class SimsHardening100 {
                     && com.mindpalace.world.OutsideWorld.housePropName(6).equals("sandwich");
                 return HK != null && clear && deterministic && hasAllKinds && props;
             } catch (Exception e) { return false; }
+        }));
+
+        // ── #467: bots that get stuck. The world is laid out by the game's own CorridorLayout. ──
+        cs.add(new Case("npc.soakNeverStuckOrClipping", () -> {
+            for (int n : new int[]{12, 71, 130}) {
+                NpcWorld w = npcWorld(n);
+                for (long seed : new long[]{1, 42, 1337, 9001, 31337})
+                    for (com.mindpalace.entity.AgentNPC.Role role : com.mindpalace.entity.AgentNPC.Role.values()) {
+                        com.mindpalace.entity.AgentNPC npc = new com.mindpalace.entity.AgentNPC("soak", role, seed, w.kg());
+                        org.joml.Vector3f d = w.rooms().get((int) (seed % n)).getDoorPosition();
+                        npc.setPosition(new org.joml.Vector3f(Math.signum(d.x) * 1.35f, d.y, d.z)); // corridor side of the door
+                        int still = 0, arrived = 0;
+                        for (int t = 0; t < 20_000; t++) { // 167 s of game time
+                            org.joml.Vector3f was = new org.joml.Vector3f(npc.getPosition());
+                            boolean walking = npc.getState() == com.mindpalace.entity.AgentNPC.State.WALKING;
+                            npc.update(NPC_DT, w.rooms(), w.halls());
+                            boolean walksNow = npc.getState() == com.mindpalace.entity.AgentNPC.State.WALKING;
+                            float moved = was.distance(npc.getPosition());
+                            npcMust(npc.getPosition().isFinite(), "not a number", n, seed, t, npc);
+                            npcMust(inHallway(npc.getPosition(), w.halls()), "outside its hallway", n, seed, t, npc);
+                            npcMust(moved < 0.03f, "jumped", n, seed, t, npc); // one step is 2.5 / 120 = 0.021
+                            still = walking && walksNow && moved < 0.001f ? still + 1 : 0;
+                            npcMust(still < 300, "stuck", n, seed, t, npc);
+                            if (walking && !walksNow) arrived++;
+                        }
+                        npcMust(arrived >= 8, "arrived only " + arrived + " times", n, seed, 20_000, npc);
+                    }
+            }
+            return true;
+        }));
+
+        // The route a "go and look at this room" request takes (BdiBridge, a new room appearing): same bug, other door.
+        cs.add(new Case("npc.attractToAnotherFloorIsIgnored", () -> {
+            NpcWorld w = npcWorld(71);
+            com.mindpalace.world.Room here = w.rooms().get(0), upstairs = w.rooms().get(40);
+            if (here.getFloor() == upstairs.getFloor()) return false;                // the layout must put them on different floors
+            com.mindpalace.entity.AgentNPC npc = new com.mindpalace.entity.AgentNPC("attract", com.mindpalace.entity.AgentNPC.Role.EXPLORER, 42L, w.kg());
+            org.joml.Vector3f d = here.getDoorPosition();
+            npc.setPosition(new org.joml.Vector3f(Math.signum(d.x) * 1.35f, d.y, d.z));
+            npc.update(NPC_DT, w.rooms(), w.halls());                                // it learns which hallway it is in
+            int walks = 0;
+            for (int i = 0; i < 50; i++) {                                           // attractTo is a coin flip on the bot's curiosity
+                npc.attractTo(upstairs);
+                if (npc.getCurrentRoom() == upstairs) walks++;   // walkTo sets this only when it accepts the room
+                npc.setPosition(new org.joml.Vector3f(Math.signum(d.x) * 1.35f, d.y, d.z));
+            }
+            int same = 0;
+            for (int i = 0; i < 50; i++) {                                           // and a room on its own floor still works
+                npc.attractTo(w.rooms().get(1));
+                if (npc.getCurrentRoom() == w.rooms().get(1)) same++;
+            }
+            return walks == 0 && same > 0;
+        }));
+
+        cs.add(new Case("npc.scoutStaysInTheRoomItVisits", () -> {
+            // The bug needs the engine's order: update, ageTick, patrolTick.
+            NpcWorld w = npcWorld(71);
+            com.mindpalace.entity.ScoutNPC scout = new com.mindpalace.entity.ScoutNPC("scout", 79L, w.rooms(), w.kg());
+            org.joml.Vector3f d = w.rooms().get(0).getDoorPosition();
+            scout.setPosition(new org.joml.Vector3f(Math.signum(d.x) * 1.35f, d.y, d.z));
+            com.mindpalace.world.Room in = null;
+            int visits = 0;
+            for (int t = 0; t < 30_000; t++) { // 250 s: the whole 180 s patrol and the walk after it
+                com.mindpalace.world.Room next = scout.peekNextRoom();
+                scout.update(NPC_DT, w.rooms(), w.halls());
+                if (scout.ageTick(NPC_DT)) in = null;
+                if (!scout.isRetired() && scout.patrolTick(NPC_DT) != null) { in = next; visits++; }
+                org.joml.Vector3f p = scout.getPosition();
+                if (in == null) { npcMust(inHallway(p, w.halls()), "outside its hallway", 71, 79, t, scout); continue; }
+                org.joml.Vector3f c = in.getRoomCenter();
+                npcMust(Math.abs(p.x - c.x) < 0.01f && Math.abs(p.z - c.z) < 0.01f
+                    && Math.abs(p.y - in.getDoorPosition().y) < 0.01f, "left the room", 71, 79, t, scout);
+            }
+            return visits == 29; // as the live log reports for a 71-room world
         }));
 
         cs.add(new Case("guard.publicChannelRefusesPrivateRepo", () -> {
