@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "note": "SPEC-UNREAD: class names, half-lives, floor and cap are picks; edit this file when the spec table is reconciled",
+  "formula": "w(t) = w0 * 0.5 ^ (age / half_life), age = now - last_access",
+  "classes": {
+    "ephemeral": {"half_life_s": 3600},
+    "working": {"half_life_s": 86400},
+    "episodic": {"half_life_s": 604800},
+    "durable": {"half_life_s": 2592000}
+  },
+  "default_class": "working",
+  "floor": 0.05,
+  "cap_entries": 10000
+}
