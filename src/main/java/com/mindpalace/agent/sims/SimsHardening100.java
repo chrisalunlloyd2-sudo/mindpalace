@@ -2352,6 +2352,20 @@ public final class SimsHardening100 {
             return visits == 29; // as the live log reports for a 71-room world
         }));
 
+        cs.add(new Case("npc.watchdogReportsOncePerEpisode", () -> {
+            com.mindpalace.entity.NpcWatchdog dog = new com.mindpalace.entity.NpcWatchdog();
+            org.joml.Vector3f wall = new org.joml.Vector3f(0, 1, 45.7f), p = new org.joml.Vector3f();
+            int frozen = 0, moving = 0, resting = 0, again = 0;
+            for (int t = 0; t < 1200; t++) {
+                if (dog.stuck("frozen", wall, true, NPC_DT)) frozen++;
+                if (dog.stuck("moving", p.set(0, 1, t * 0.02f), true, NPC_DT)) moving++;
+                if (dog.stuck("resting", wall, false, NPC_DT)) resting++;
+            }
+            dog.stuck("frozen", p.set(0, 1, 40), true, NPC_DT); // it moved, so the next freeze is a new episode
+            for (int t = 0; t < 1200; t++) if (dog.stuck("frozen", p, true, NPC_DT)) again++;
+            return frozen == 1 && moving == 0 && resting == 0 && again == 1;
+        }));
+
         cs.add(new Case("guard.publicChannelRefusesPrivateRepo", () -> {
             // #472: text naming a private repo is refused for public sinks;
             // public-only text passes; whole-word boundaries hold; scrub redacts.

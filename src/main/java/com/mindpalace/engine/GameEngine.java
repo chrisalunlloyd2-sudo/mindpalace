@@ -152,6 +152,7 @@ public class GameEngine {
     // thread while the render thread iterates them every frame. Mirrors the
     // crystals fix (2026-08-30) and WorldBuilder.rooms: CopyOnWriteArrayList.
     private final List<AgentNPC> npcs = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final com.mindpalace.entity.NpcWatchdog npcWatchdog = new com.mindpalace.entity.NpcWatchdog(); // #467
     // Thread-safe: the lexical bridge adds crystals from the agent thread while
     // the render thread iterates — a plain ArrayList threw
     // ConcurrentModificationException and froze the game (2026-08-30).
@@ -8786,6 +8787,12 @@ public class GameEngine {
         spawnNewPlayers((float) dt);
         for (AgentNPC npc : npcs) {
             npc.update((float) dt, world.getRooms(), world.getHallways());
+            if (npcWatchdog.stuck(npc.getName(), npc.getPosition(), npc.isWalking(), (float) dt)) {
+                Vector3f at = npc.getPosition();
+                System.out.println("[NPC-STUCK] " + npc.getName()
+                    + String.format(java.util.Locale.ROOT, " %.1f %.1f %.1f", at.x, at.y, at.z));
+                npc.standAtDoor(npc.getCurrentRoom()); // the door it was heading for
+            }
             // Surface the SLM's reasoning into the chat HUD (coherent thread)
             String reason = npc.consumeReason();
             if (reason != null && agentChat != null) {
