@@ -209,9 +209,9 @@ never re-derive the invariants. Bind, never Funnel; no cloud inference.
 - [ ] Telemetry: sample every few minutes, silent when good
 - [ ] Performance: fastmem single-shot calls, one inference at a time, chat handoff between models
 - [ ] Per-turn LoRA/KG/KV-affine updates (pick a strong algorithm — e.g. PPO or GRPO)
-- [ ] Never-make-code-twice / never-make-mistakes-twice tree DBs — partial: the
-      code half is live (MemoryManager.recordCode, flat SQLite table); the mistakes
-      half has a table and methods (recordMistake, lookupFix) with no callers
+- [ ] Never-make-code-twice / never-make-mistakes-twice tree DBs — partial: both halves are live as flat
+      SQLite tables (MemoryManager.java:43 `code_seen`, :46 `mistakes`); the mistakes half has had callers
+      since #498 (c5fe2ed: AgentManager.noteToolOutcome, AgentManager.java:1661; selftest 61). Open: the tree shape
 - [ ] Tree of Knowledge: Google webcrawl (Qwen 3B + cross-correlation RNNs), catalogued by Squigly (worm agent)
 
 ---
