@@ -7,6 +7,7 @@ file (regions.jsonl, itself in record shape). No third-party dependency.
 Data directory: env SWARMDB_DATA if set, else swarmdb/fixtures (generic codes, safe to publish). The real vocabulary and
 roster stay outside the public repo and are selected with SWARMDB_DATA.
 """
+import copy
 import json
 import math
 import os
@@ -29,9 +30,18 @@ def data_dir():
     return Path(env) if env else FIXTURES
 
 
+_schema_cache = {}
+
+
 def load_schema(path=None):
-    with open(path or SCHEMA_PATH, encoding="utf-8") as fh:
-        return json.load(fh)
+    """The envelope rules. Cached by file time stamp: validating a batch must not re-read and re-parse the file for every record."""
+    path = Path(path or SCHEMA_PATH)
+    stamp = path.stat().st_mtime_ns
+    hit = _schema_cache.get(str(path))
+    if hit is None or hit[0] != stamp:
+        with open(path, encoding="utf-8") as fh:
+            hit = _schema_cache[str(path)] = (stamp, json.load(fh))
+    return copy.deepcopy(hit[1])                   # a copy: a caller that edits the rules in place must not change them for everyone else
 
 
 def _store_names():
@@ -47,6 +57,15 @@ def load_weight_policy(path=None):
         return {}
     with open(path, encoding="utf-8") as fh:
         return {name: s.get("weight", "optional") for name, s in json.load(fh)["stores"].items()}
+
+
+def load_corr_policy(path=None):
+    """store -> required | optional, from the store table: does a record in this store need a correlation id?"""
+    path = Path(path) if path else HERE / "data" / "stores.json"
+    if not path.exists():
+        return {}
+    with open(path, encoding="utf-8") as fh:
+        return {name: s.get("corr", "optional") for name, s in json.load(fh)["stores"].items()}
 
 
 def load_jsonl(path):
@@ -84,7 +103,7 @@ def _is_num(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
-def validate_record(rec, store=None, vocabulary=None, schema=None, weight_policy=None):
+def validate_record(rec, store=None, vocabulary=None, schema=None, weight_policy=None, corr_policy=None):
     """Return a list of problems (empty = valid). Never raises on bad input."""
     schema = schema or load_schema()
     if not isinstance(rec, dict):
@@ -98,11 +117,14 @@ def validate_record(rec, store=None, vocabulary=None, schema=None, weight_policy
     vocab = set(vocabulary if vocabulary is not None else load_vocabulary()[0])
     if weight_policy is None:
         weight_policy = load_weight_policy()
+    if corr_policy is None:
+        corr_policy = load_corr_policy()
     policy = weight_policy.get(store, "optional") if store else "optional"
+    cpolicy = corr_policy.get(store, "optional") if store else "optional"
     for name, spec in fields.items():
         req = spec.get("required", False)
         if req == "per_store":
-            req = policy == "required"
+            req = (cpolicy if spec.get("policy") == "corr" else policy) == "required"
         present = name in rec and rec[name] is not None
         if not present:
             if req:

@@ -46,8 +46,7 @@ def run(base, store="gemstore", readers=6, writers=1, seconds=10.0, busy_timeout
     stats, tok = guard.Stats(), stores.grant_write("dispenser")
     seedc = stores.connect(store, base, busy_timeout_ms, spec=spec)
     t0 = int(time.time())
-    for i in range(seed_records):
-        stores.put(seedc, store, _rec(f"seed{i}", t0, codes, weighted), tok)
+    stores.put_chunks(seedc, store, [_rec(f"seed{i}", t0, codes, weighted) for i in range(seed_records)], tok)
     seedc.close()
     stop = threading.Event()
     rlat, wlat, rerr = [], [], []
@@ -218,8 +217,7 @@ def run_procs(base, store="gemstore", readers=6, writers=1, seconds=10.0, busy_t
     tok = stores.grant_write("dispenser")
     seedc = stores.connect(store, base, busy_timeout_ms, spec=spec)
     t0 = int(time.time())
-    for i in range(seed_records):
-        stores.put(seedc, store, _rec(f"seed{i}", t0, codes, weighted), tok)
+    stores.put_chunks(seedc, store, [_rec(f"seed{i}", t0, codes, weighted) for i in range(seed_records)], tok)
     seedc.close()
     if synchronous:
         os.environ['SWARMDB_SYNC'] = synchronous
@@ -268,7 +266,8 @@ def run_procs(base, store="gemstore", readers=6, writers=1, seconds=10.0, busy_t
 
 def _rec(rid, ts, codes, weighted, rng=None):
     rng = rng or random
-    r = {"id": rid, "ts": ts, "regions": rng.sample(codes, 2), "source": "hammer", "body": "x" * 120}
+    r = {"id": rid, "ts": ts, "regions": rng.sample(codes, 2), "source": "hammer", "corr": "hammer:" + rid, "body": "x" * 120,
+         "meta": {"name": rid, "version": 1, "language": "py", "purpose": "hammer"}}      # meta lets the same record go to the scriptstore
     if weighted:
         r["weight"] = round(rng.random(), 3)
     return r

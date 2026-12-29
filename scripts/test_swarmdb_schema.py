@@ -18,6 +18,8 @@ from swarmdb import schema as S  # noqa: E402
 
 POLICY = {"gemstore": "required", "giststore": "optional", "nmctstore": "optional",
           "scriptstore": "none", "rememberwhen": "required", "actionstore": "none"}
+CORR = {"gemstore": "optional", "giststore": "optional", "nmctstore": "optional",
+        "scriptstore": "optional", "rememberwhen": "optional", "actionstore": "required"}
 SPEC_CODES = ["smoother", "quorum", "gates", "phone", "money", "hive", "release"]   # plus one more: the private code, or a stand-in in the public fixture
 GOOD = {"id": "gem:2026-12-29:1", "ts": 1798502400, "regions": ["smoother", "quorum"], "source": "dispenser", "weight": 0.8,
         "kind": "gem", "body": "a short body", "meta": {"k": 1}}
@@ -30,7 +32,7 @@ def rec(**over):
 
 
 def errs(r, store="gemstore"):
-    return S.validate_record(r, store=store, weight_policy=POLICY)
+    return S.validate_record(r, store=store, weight_policy=POLICY, corr_policy=CORR)
 
 
 class Required(unittest.TestCase):
@@ -117,6 +119,50 @@ class Types(unittest.TestCase):
         self.assertIn("body must be a string", errs(rec(body=5)))
 
 
+class SchemaCache(unittest.TestCase):
+    """load_schema is cached by file time stamp so a batch is not re-parsed per record; the cache must hand out copies."""
+
+    def test_editing_a_loaded_schema_in_place_does_not_change_the_next_load(self):
+        a = S.load_schema()
+        a["fields"]["regions"]["max_items"] = 1
+        a["fields"].pop("weight")
+        b = S.load_schema()
+        self.assertEqual(8, b["fields"]["regions"]["max_items"])
+        self.assertIn("weight", b["fields"])
+        self.assertIsNot(a, b)
+
+    def test_a_changed_schema_file_is_read_again(self):
+        import json
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "s.json"
+            f.write_text(json.dumps({"fields": {"a": 1}}), encoding="utf-8")
+            self.assertEqual({"a": 1}, S.load_schema(f)["fields"])
+            f.write_text(json.dumps({"fields": {"b": 2}}), encoding="utf-8")
+            os.utime(f, ns=(1, f.stat().st_mtime_ns + 5_000_000))
+            self.assertEqual({"b": 2}, S.load_schema(f)["fields"])
+
+
+class Corr(unittest.TestCase):
+    """Spec: every agent/system action carries a correlation id; the store table says where it is required."""
+
+    def test_it_is_required_in_the_actionstore_only(self):
+        r = rec(); r.pop("corr", None); del r["weight"]
+        self.assertIn("missing required field 'corr'", errs(r, "actionstore"))
+        for store in ("gemstore", "giststore", "nmctstore", "scriptstore", "rememberwhen"):
+            self.assertNotIn("missing required field 'corr'", errs(r, store), store)
+
+    def test_the_real_store_table_makes_exactly_the_actionstore_require_it(self):
+        self.assertEqual({"actionstore"}, {n for n, v in S.load_corr_policy().items() if v == "required"})
+
+    def test_a_corr_is_a_plain_bounded_id(self):
+        for bad in ("", " ", "a b", "x" * 65, 5, ["a"], "-a"):
+            self.assertTrue(errs(rec(corr=bad)), repr(bad))
+        for good in ("a", "dsp:1798502400:7:ab12cd", "chain/1.2_x", "x" * 64):
+            self.assertEqual([], errs(rec(corr=good)), good)
+
+
 class Weight(unittest.TestCase):
     def test_weight_is_required_where_the_store_uses_it(self):
         r = rec(); del r["weight"]
@@ -126,8 +172,9 @@ class Weight(unittest.TestCase):
     def test_weight_is_optional_in_optional_stores_and_absent_in_none_stores(self):
         r = rec(); del r["weight"]
         self.assertEqual([], errs(r, "giststore"))
+        r["corr"] = "chain-1"
         self.assertEqual([], errs(r, "actionstore"))
-        self.assertIn("weight is not used by this store", errs(rec(weight=0.5), "actionstore"))
+        self.assertIn("weight is not used by this store", errs(rec(weight=0.5, corr="chain-1"), "actionstore"))
 
     def test_weight_range_and_type(self):
         for bad in (1.5, -0.1, float("nan"), float("inf"), True, "0.5"):
@@ -167,7 +214,7 @@ class Vocabulary(unittest.TestCase):
         self.assertEqual([], errs(rec()))
 
     def test_the_schema_file_names_the_envelope_fields(self):
-        self.assertEqual({"id", "ts", "regions", "source", "weight", "kind", "body", "meta"}, set(S.load_schema()["fields"]))
+        self.assertEqual({"id", "ts", "regions", "source", "weight", "corr", "kind", "body", "meta"}, set(S.load_schema()["fields"]))
 
     @unittest.skipUnless(os.environ.get("SWARMDB_DATA"), "SKIPPED: SWARMDB_DATA not set; the real (private) vocabulary is not checked here")
     def test_the_real_vocabulary_has_all_eight_codes(self):
