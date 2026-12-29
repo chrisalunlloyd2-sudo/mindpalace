@@ -26,6 +26,9 @@ from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ollama_loads  # noqa: E402  (sits next to this script)
+
 for _s in (sys.stdout, sys.stderr):
     if hasattr(_s, "reconfigure"):
         _s.reconfigure(encoding="utf-8", errors="replace")
@@ -520,6 +523,16 @@ def thrash_alert_line(rate):
     return "- model load rate: %.1f/h (distinct models 7d: %d)%s" % (per_hour, distinct, alert)
 
 
+def model_load_lines(now=None):
+    """#500 follow-up: the week's Ollama model loads, counted from the server log. The /api/ps sampler above misses
+    most loads (6% on 2026-12-28), so this is the figure to trust. The log is trimmed about daily, so each run adds what
+    it can still see to a small hourly history."""
+    now = now or datetime.now()
+    log = ollama_loads.read(ollama_loads.find_log())
+    hours = ollama_loads.update_history(METRICS_DIR / "model_loads_hourly.json", ollama_loads.by_hour(log), now)
+    return "\n".join(ollama_loads.report_lines(hours, now, ollama_loads.age_problem(log, now)))
+
+
 def weekly_report(post=True):
     """H50 (NEXT_100_STEPS step 98): weekly project self-report.
 
@@ -631,6 +644,7 @@ def weekly_report(post=True):
             f"unique rooms {rooms}, retirements {rets}\n"
             f"- commits (7d): {commits}\n"
             f"{mlr_line}\n"
+            f"{model_load_lines(today)}\n"
             f"{vr_line}\n\n"
             f"## Phases (NEXT_100_STEPS.md)\n"
             f"| phase | [x] done | [ ] open |\n|---|---|---|\n{phase_lines}\n\n"

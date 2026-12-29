@@ -36,6 +36,7 @@ TARGETS = [
     ("scripts/glitch_scan.py", "scripts/test_glitch_scan.py"),
     ("scripts/check_model_pins.py", "scripts/test_check_model_pins.py"),
     ("scripts/check_ollama_capacity.py", "scripts/test_check_ollama_capacity.py"),
+    ("scripts/ollama_loads.py", "scripts/test_ollama_loads.py"),
     ("scripts/evidence_checker.py", "scripts/test_evidence_checker.py"),
     ("scripts/glitch_watch.py", "scripts/test_glitch_watch.py"),
     ("scripts/claude_commit_watch.py", "scripts/test_claude_commit_watch.py"),

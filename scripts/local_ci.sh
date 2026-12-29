@@ -66,7 +66,7 @@ for p in python python3; do
   command -v "$p" >/dev/null 2>&1 && "$p" -m pytest --version >/dev/null 2>&1 && { PYTEST="$p"; break; }
 done
 if [ -n "$PYTEST" ]; then
-  step "py-tests" "$PYTEST" -m pytest -q scripts/test_card_hygiene.py scripts/test_check_model_pins.py scripts/test_check_ollama_capacity.py scripts/test_claude_commit_watch.py scripts/test_outbound_gate.py scripts/test_extend_changelog.py scripts/test_weather_pull.py scripts/test_usb_restore_test.py scripts/test_secret_sweep.py scripts/test_property_fuzz.py scripts/test_metamorphic.py scripts/test_chaos.py scripts/test_contracts.py scripts/test_glitch_scan.py scripts/test_glitch_watch.py scripts/test_voice_rates.py scripts/test_evidence_checker.py scripts/test_mutation_harness.py
+  step "py-tests" "$PYTEST" -m pytest -q scripts/test_card_hygiene.py scripts/test_check_model_pins.py scripts/test_check_ollama_capacity.py scripts/test_ollama_loads.py scripts/test_claude_commit_watch.py scripts/test_outbound_gate.py scripts/test_extend_changelog.py scripts/test_weather_pull.py scripts/test_usb_restore_test.py scripts/test_secret_sweep.py scripts/test_property_fuzz.py scripts/test_metamorphic.py scripts/test_chaos.py scripts/test_contracts.py scripts/test_glitch_scan.py scripts/test_glitch_watch.py scripts/test_voice_rates.py scripts/test_evidence_checker.py scripts/test_mutation_harness.py
   # 4b2. glitch scanner over committed reports (#472+ enterprise test layer): known bug signatures
   step "glitch-scan" "$PYTEST" scripts/glitch_scan.py reports
   # 4c. secret sweep (#472): committed docs/reports must carry no secrets/topology
