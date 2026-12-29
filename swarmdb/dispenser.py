@@ -233,7 +233,9 @@ class Dispenser:
             head = self._header(r, now)
             body = ""
             if rank < self.cfg["top_bodies"] and r.get("body"):
-                body = "    " + r["body"][: self.cfg["body_max_chars"]].replace("\n", " ")
+                # one physical line per body, whatever line breaks it carries (CR, VT, FF, NEL, LS, PS too): a body must never be able to
+                # start a line that looks like a header, because the headers are what an agent skims
+                body = "    " + " ".join(r["body"].split())[: self.cfg["body_max_chars"]]
             cost = len(head) + 1
             if used + cost > limit:
                 break

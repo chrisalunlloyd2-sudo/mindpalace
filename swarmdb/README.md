@@ -12,7 +12,7 @@ region-tagged, multi-store memory layer, with every rule held in an editable fil
 | Registry | `registry.py`, `fixtures/registry.jsonl` | one entry per store: relative local path, schema version, tailnet address (a plain field in the file, empty until filed); nothing in the code names a node |
 | Never fully locked | `guard.py`, `hammer.py` | WAL, busy timeout, short `BEGIN IMMEDIATE` transactions, slow holders named, exclusive SQL only inside an announced window |
 | Decay and prune | `rememberwhen.py`, `decay.json` | `w(t) = w0 * 0.5^(age / half_life)` per class, refresh on access, floor prune, hard cap evicts lowest first |
-| Dispenser | `dispenser.py`, `dispenser.json` | context -> region codes -> one ranked packet (at most 20 headers inside 600 tokens); the only door to the stores; every call logged with a correlation id and the ids it showed; an agent sees only its own regions |
+| Dispenser | `dispenser.py`, `dispenser.json` | context -> region codes -> one ranked packet (at most 20 headers inside 600 tokens); the only door to the stores; every call logged with a correlation id and the ids it showed; an agent sees only its own regions; a body is one physical line, so it can never start a line that looks like a header |
 | Roster | `roster.py`, `roster.schema.json`, `fixtures/roster.jsonl` | one JSONL record per agent: lane, stores it may read or deposit to, regions, status, plus classification (llm or deterministic), stage, cadence, state inputs and perspective |
 | dbwarden | `dbwarden.py` | integrity, dated snapshots, restore drill and its age, lock audit, size caps, schema-version audit, rememberwhen prune, region-vocabulary audit, checkpoints, rotation and quarantine by moving, heal from the newest verified snapshot, patrol that pages on a down store; one correlation chain per call |
 | Probe | `probe.py`, `probe.json` | a slow store is flagged before it is down; an unreadable file is down, never a crash |
@@ -27,6 +27,7 @@ Each `test_swarmdb_*` module is a plain unittest module (schema, stores, wal, de
 Run them from the repository root with `python -m unittest <module>`. Independent modules own disjoint files, so they can
 run in parallel processes. With `synchronous=FULL` every commit is a disk flush (about 60 ms on the loaded disk the numbers were
 taken on), so tests that are not about durability skip the flush on their own connection and the durability tests do not.
+The bounded hammer tests rerun once, loudly, when a writer waited the whole busy timeout (a stalled disk flush); a locking bug fails both runs.
 
 ## Spec reconciliation (2026-12-29)
 

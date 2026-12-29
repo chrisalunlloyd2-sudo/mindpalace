@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -229,6 +230,15 @@ class RestoreDrill(Base):
         self.w.restore_drill(m["path"], self.scratch)
         self.assertEqual(before, sha(self.base / "gemstore.sqlite"))
         self.assertEqual(self.N, stores.count(self.conn))
+
+    def test_the_drill_counts_the_restored_copy_itself_and_does_not_trust_the_earlier_verify(self):
+        m = self.w.snapshot("gemstore")
+        with mock.patch.object(W.stores, "count", return_value=self.N + 1):      # the restored copy "has" one row more than its manifest
+            res = self.w.restore_drill(m["path"], self.scratch)
+        self.assertFalse(res["ok"], res)
+        self.assertEqual(["records"], res["reasons"])
+        self.assertFalse(res["checks"]["records"])
+        self.assertTrue(res["checks"]["copy_sha256"] and res["checks"]["integrity"], "only the count disagreed")
 
     def test_a_corrupt_snapshot_fails_the_drill(self):
         m = self.w.snapshot("gemstore")
