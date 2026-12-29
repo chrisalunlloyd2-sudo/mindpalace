@@ -8,10 +8,12 @@ running server. Run with:  PYTHONPATH=. python scripts/test_check_ollama_capacit
 
 import sys
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts import check_ollama_capacity as coc
 from scripts.check_ollama_capacity import (
     SMALL_MAX_LOADED,
     THRASH_LOADS_PER_HOUR,
@@ -316,6 +318,96 @@ class ApiPsTests(unittest.TestCase):
                     os.environ.pop("MP_OLLAMA_PS_LEDGER", None)
         finally:
             sys.path.remove(str(repo / "scripts"))
+
+
+class LogLoadsTests(unittest.TestCase):
+    """#500 follow-up: model loads counted from the Ollama server log. The /api/ps sampler (every ~5 min) saw 44 of the
+    774 loads the log shows in the same hours on 2026-12-28, so its 30/h alert could not fire. Run with the module's
+    own tests so the mutation harness judges these lines."""
+
+    NOW = datetime(2026, 12, 27, 20, 30, 0)
+    ENV = {"OLLAMA_MAX_LOADED_MODELS": "2", "OLLAMA_KEEP_ALIVE": "10m", "OLLAMA_NUM_PARALLEL": "1"}
+
+    @property
+    def ol(self):
+        return coc.ollama_loads  # the module coc really uses
+
+    def log_with(self, n, models=("a" * 64,), age=timedelta(minutes=5), gin_only=False):
+        when = self.NOW - age
+        stamp = when.strftime("time=%Y-%m-%dT%H:%M:%S") + ".508-08:00 level=INFO source=x.go:1 "
+        lines = [stamp + 'msg="loading model via llama-server" model=C:\\m\\sha256-' + models[i % len(models)] + "\n"
+                 for i in range(n)]
+        if gin_only:
+            lines = [when.strftime("[GIN] %Y/%m/%d - %H:%M:%S") + ' | 200 | 0s | 127.0.0.1 | GET "/api/version"\n']
+        return self.ol.parse(lines)
+
+    def warns(self, log):
+        return [m for t, m in coc.check_log_loads(log, self.NOW)[1] if t == "WARN"]
+
+    def test_exact_limit_29_30_31_loads_an_hour(self):
+        self.assertEqual([], self.warns(self.log_with(29)))
+        self.assertEqual([], self.warns(self.log_with(30)))      # exactly at the limit: fine
+        over = self.warns(self.log_with(31))                    # one more: the thrash signature
+        self.assertEqual(1, len(over))
+        self.assertIn("31 model loads in the last hour > 30/h: disk thrash signature", over[0])
+
+    def test_summary_line_has_units_and_the_limit(self):
+        line, _ = coc.check_log_loads(self.log_with(41, models=("a" * 64, "b" * 64, "c" * 64)), self.NOW)
+        self.assertEqual("model loads (server log): 41 in the last hour (alert above 30/h), 3 distinct models", line)
+
+    def test_a_missing_or_stale_log_is_never_a_zero(self):
+        line, problems = coc.check_log_loads(self.ol.EMPTY, self.NOW)
+        self.assertEqual("model loads (server log): not measured (no Ollama server log found)", line)
+        self.assertEqual([("WARN", "model-load rate unknown: no Ollama server log found")], problems)
+        line, problems = coc.check_log_loads(self.log_with(0, age=timedelta(hours=5), gin_only=True), self.NOW)
+        self.assertIn("the server log is stale: its newest line is 5.0 h old", line)
+        self.assertEqual(1, len(problems))
+
+    def run_main(self, log):
+        import contextlib
+        import io
+        import tempfile
+        from unittest import mock
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as repo:  # a stand-in ModelConfig.java: nothing outside scripts/ is needed
+            config = Path(repo) / coc.MODEL_CONFIG_JAVA
+            config.parent.mkdir(parents=True)
+            config.write_text("".join(f'public static final String {f} = "m{i}:1b";\n' for i, f in enumerate(coc.VOTER_FIELDS)))
+            with mock.patch.object(sys, "argv", ["check_ollama_capacity.py", "--repo-dir", repo]), \
+                    mock.patch.object(coc, "api_alive", return_value=True), mock.patch.object(coc, "api_ps", return_value=[]), \
+                    mock.patch.object(coc, "serve_processes", return_value=[(7, dict(self.ENV))]), \
+                    mock.patch.object(coc, "total_ram_gb", return_value=11.9), \
+                    mock.patch.object(coc, "read_ps_ledger", return_value=[]), \
+                    mock.patch.object(self.ol, "find_log", return_value=None), \
+                    mock.patch.object(self.ol, "read", return_value=log), \
+                    mock.patch.object(coc, "datetime") as clock, contextlib.redirect_stdout(out):
+                clock.now.return_value = self.NOW
+                code = coc.main()
+        return code, out.getvalue()
+
+    def test_41_loads_an_hour_is_a_warning_never_capacity_ok(self):
+        code, text = self.run_main(self.log_with(41, models=("a" * 64, "b" * 64, "c" * 64)))
+        self.assertEqual(0, code)  # a warning, never a failure: restarting the serve cannot cure it
+        self.assertIn("model loads (server log): 41 in the last hour (alert above 30/h), 3 distinct models", text)
+        self.assertIn("WARN  - 41 model loads in the last hour > 30/h: disk thrash signature", text)
+        self.assertIn("LOAD WARNING", text)
+        self.assertNotIn("CAPACITY OK", text)
+
+    def test_79_loads_an_hour_the_busiest_hour_on_record(self):
+        self.assertIn("79 model loads in the last hour > 30/h", self.run_main(self.log_with(79))[1])
+
+    def test_30_loads_an_hour_still_says_ok(self):
+        code, text = self.run_main(self.log_with(30))
+        self.assertEqual(0, code)
+        self.assertIn("CAPACITY OK", text)
+        self.assertNotIn("LOAD WARNING", text)
+
+    def test_an_unreadable_log_is_never_ok(self):
+        code, text = self.run_main(self.ol.EMPTY)
+        self.assertEqual(0, code)
+        self.assertIn("model loads (server log): not measured (no Ollama server log found)", text)
+        self.assertIn("LOAD WARNING", text)
+        self.assertNotIn("CAPACITY OK", text)
 
 
 if __name__ == "__main__":

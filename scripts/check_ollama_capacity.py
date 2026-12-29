@@ -25,6 +25,8 @@ Checks:
      (FLASH/TIE/EXTRA_VOTER_A/EXTRA_VOTER_B + the base voters the quorum reads).
   3. OLLAMA_KEEP_ALIVE is negative (infinity pin — what the fix prescribed).
   4. OLLAMA_NUM_PARALLEL >= 2 (serialized ballots are the freeze pattern).
+  5. Model loads in the last hour, counted from the server log (scripts/ollama_loads.py): above 30/h is the
+     disk-thrash signature. WARN only: restarting the serve does not cure it.
 
 SMALL BOX PROFILE (2026-11-07, Architect's game law "max 2 resident models"): on a machine with less than
 SMALL_BOX_GB of RAM the block above is not the spec, it is the fault. On the 12 GB HDD worker it pinned four
@@ -56,7 +58,11 @@ import subprocess
 import sys
 import time
 import urllib.request
+from datetime import datetime
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ollama_loads  # noqa: E402  (sits next to this script)
 
 MODEL_CONFIG_JAVA = "src/main/java/com/mindpalace/agent/ModelConfig.java"
 FIELD_RE = re.compile(r'public static final String (\w+)\s*=\s*"([^"]+)"')
@@ -188,6 +194,23 @@ def loads_per_hour(rows, hours=1.0, now=None):
     """Average model loads per hour over the trailing `hours` window."""
     end = time.time() if now is None else now
     return load_events(rows, since=end - hours * 3600) / max(float(hours), 1e-9)
+
+
+def check_log_loads(log, now):
+    """(summary line, problems) for model loads in the last hour, counted from the server log (#500 follow-up).
+
+    The /api/ps ledger above takes one sample every ~5 minutes. Models swap every few seconds, so on 2026-12-28 it
+    counted 44 loads in hours where the server log shows 774: it sees about 6%, and its 30/h alert cannot fire."""
+    stale = ollama_loads.age_problem(log, now)
+    if stale:
+        return f"model loads (server log): not measured ({stale})", [("WARN", f"model-load rate unknown: {stale}")]
+    loads, distinct = ollama_loads.last_hour(log, now)
+    problems = []
+    if loads > ollama_loads.ALERT_PER_HOUR:
+        problems.append(("WARN", f"{loads} model loads in the last hour > {ollama_loads.ALERT_PER_HOUR}/h: "
+                         "disk thrash signature"))
+    return (f"model loads (server log): {loads} in the last hour (alert above {ollama_loads.ALERT_PER_HOUR}/h), "
+            f"{distinct} distinct models"), problems
 
 
 def serve_processes():
@@ -392,6 +415,12 @@ def main():
                   % (len(dist), cap, ", ".join(sorted(dist))))
         else:
             print(f"distinct models last hour: {len(dist)} <= cap {cap}")
+    load_warn = False
+    line, load_problems = check_log_loads(ollama_loads.read(ollama_loads.find_log()), datetime.now())
+    print(line)
+    for tier, msg in load_problems:
+        load_warn = True
+        print(f"  {tier:<5} - {msg}")
     if not checked:
         print(f"DRIFT: no serve process bound to {args.host} found (API answered, "
               "so the owner may be a service we can't read env from) — verify the "
@@ -406,9 +435,13 @@ def main():
               "(OLLAMA_MAX_LOADED_MODELS=4 OLLAMA_KEEP_ALIVE=-1 "
               "OLLAMA_NUM_PARALLEL=2 OLLAMA_FLASH_ATTENTION=1 ollama serve)")
         return 1
-    if warn:
-        print("CAPACITY WARNING — no freeze-pattern drift, but the serve is below "
-              "the 385ddf5 spec; expect slower (reload-padded) ballots.")
+    if warn or load_warn:
+        if warn:
+            print("CAPACITY WARNING — no freeze-pattern drift, but the serve is below "
+                  "the 385ddf5 spec; expect slower (reload-padded) ballots.")
+        if load_warn:
+            print("LOAD WARNING — the serve env is right, but see the load line above. Restarting the serve will not help; "
+                  "fewer models have to take turns.")
         return 0
     print("CAPACITY OK — no drift found.")
     return 0
