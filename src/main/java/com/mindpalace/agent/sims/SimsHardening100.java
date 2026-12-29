@@ -2404,6 +2404,105 @@ public final class SimsHardening100 {
             } catch (Exception e) { return false; }
         }));
 
+        // ── #498 option 2 (Chris, 2026-12-28): with nobody in a room, tool rounds read in the room the scout is visiting ──
+        // The call helper below is the pattern memory.mistakeRecordedAndRetryFix uses: executeTool by reflection, self-test mode.
+        cs.add(new Case("toolround.scoutRoomReadsButNeverWrites", () -> {
+            try {
+                java.nio.file.Path b = java.nio.file.Files.createTempDirectory("mp-hard-498s");
+                java.nio.file.Files.writeString(b.resolve("note.txt"), "original\n");
+                com.mindpalace.world.Room scout = new com.mindpalace.world.Room("hard-498-scout");
+                scout.setLocalPath(b.toString());
+                com.mindpalace.agent.AgentManager am = new com.mindpalace.agent.AgentManager();
+                am.setSelfTest(true);
+                am.setScoutRoom(scout); // no setContext: nobody is in a room
+                java.lang.reflect.Method ex = com.mindpalace.agent.AgentManager.class
+                    .getDeclaredMethod("executeTool", com.mindpalace.agent.OllamaClient.ToolCall.class);
+                ex.setAccessible(true);
+                String read = (String) ex.invoke(am, new com.mindpalace.agent.OllamaClient.ToolCall("read_file", "{\"filename\":\"note.txt\"}"));
+                String edit = (String) ex.invoke(am, new com.mindpalace.agent.OllamaClient.ToolCall("edit_file",
+                    "{\"filename\":\"note.txt\",\"old_string\":\"original\",\"new_string\":\"changed\"}"));
+                String make = (String) ex.invoke(am, new com.mindpalace.agent.OllamaClient.ToolCall("create_file",
+                    "{\"filename\":\"made.txt\",\"content\":\"x\"}"));
+                String drop = (String) ex.invoke(am, new com.mindpalace.agent.OllamaClient.ToolCall("delete_file", "{\"filename\":\"note.txt\"}"));
+                boolean untouched = "original\n".equals(java.nio.file.Files.readString(b.resolve("note.txt")))
+                    && !java.nio.file.Files.exists(b.resolve("made.txt"));
+                return read != null && read.contains("original") && untouched
+                    && edit != null && edit.contains("read-only") && make != null && make.contains("read-only")
+                    && drop != null && drop.contains("read-only");
+            } catch (Exception e) { return false; }
+        }));
+
+        cs.add(new Case("toolround.playerRoomBeatsScoutRoom", () -> {
+            try {
+                java.nio.file.Path p = java.nio.file.Files.createTempDirectory("mp-hard-498p");
+                java.nio.file.Path s = java.nio.file.Files.createTempDirectory("mp-hard-498q");
+                java.nio.file.Files.writeString(p.resolve("note.txt"), "player\n");
+                java.nio.file.Files.writeString(s.resolve("note.txt"), "scout\n");
+                com.mindpalace.world.Room player = new com.mindpalace.world.Room("hard-498-player");
+                player.setLocalPath(p.toString());
+                com.mindpalace.world.Room scout = new com.mindpalace.world.Room("hard-498-scout");
+                scout.setLocalPath(s.toString());
+                com.mindpalace.agent.AgentManager am = new com.mindpalace.agent.AgentManager();
+                am.setSelfTest(true);
+                am.setContext(player, null);
+                am.setScoutRoom(scout);
+                java.lang.reflect.Method ex = com.mindpalace.agent.AgentManager.class
+                    .getDeclaredMethod("executeTool", com.mindpalace.agent.OllamaClient.ToolCall.class);
+                ex.setAccessible(true);
+                String read = (String) ex.invoke(am, new com.mindpalace.agent.OllamaClient.ToolCall("read_file", "{\"filename\":\"note.txt\"}"));
+                String edit = (String) ex.invoke(am, new com.mindpalace.agent.OllamaClient.ToolCall("edit_file",
+                    "{\"filename\":\"note.txt\",\"old_string\":\"player\",\"new_string\":\"changed\"}"));
+                return read != null && read.contains("player") && !read.contains("scout")
+                    && edit != null && edit.contains("edited")
+                    && java.nio.file.Files.readString(p.resolve("note.txt")).contains("changed")
+                    && "scout\n".equals(java.nio.file.Files.readString(s.resolve("note.txt")));
+            } catch (Exception e) { return false; }
+        }));
+
+        cs.add(new Case("toolround.noRoomAtAllStillSaysSo", () -> {
+            try {
+                com.mindpalace.agent.AgentManager am = new com.mindpalace.agent.AgentManager();
+                am.setSelfTest(true);
+                java.lang.reflect.Method ex = com.mindpalace.agent.AgentManager.class
+                    .getDeclaredMethod("executeTool", com.mindpalace.agent.OllamaClient.ToolCall.class);
+                ex.setAccessible(true);
+                return "no room context".equals(ex.invoke(am, new com.mindpalace.agent.OllamaClient.ToolCall("read_file", "{\"filename\":\"a.txt\"}")));
+            } catch (Exception e) { return false; }
+        }));
+
+        cs.add(new Case("toolround.scoutRoundGetsTheReadOnlyToolList", () -> {
+            java.util.List<String> all = java.util.List.of("read_file", "edit_file", "create_file", "delete_file");
+            java.util.List<String> read = java.util.List.of("read_file");
+            return all.equals(com.mindpalace.agent.AgentManager.roundToolNames(true, false))   // the quorum approved writes, a player is here
+                && read.equals(com.mindpalace.agent.AgentManager.roundToolNames(false, false)) // not approved
+                && read.equals(com.mindpalace.agent.AgentManager.roundToolNames(true, true))   // approved, but the room is the scout's
+                && read.equals(com.mindpalace.agent.AgentManager.roundToolNames(false, true));
+        }));
+
+        cs.add(new Case("toolround.theRoomATurnUses", () -> {
+            com.mindpalace.world.Room p = new com.mindpalace.world.Room("p"), s = new com.mindpalace.world.Room("s");
+            return com.mindpalace.agent.AgentManager.pickToolRoom(p, s) == p
+                && com.mindpalace.agent.AgentManager.pickToolRoom(null, s) == s
+                && com.mindpalace.agent.AgentManager.pickToolRoom(p, null) == p
+                && com.mindpalace.agent.AgentManager.pickToolRoom(null, null) == null;
+        }));
+
+        cs.add(new Case("scout.currentVisitFollowsThePatrol", () -> {
+            java.util.List<com.mindpalace.world.Room> rooms = new java.util.ArrayList<>();
+            for (String n : new String[]{"v-one", "v-two", "v-three"}) rooms.add(new com.mindpalace.world.Room(n));
+            com.mindpalace.entity.ScoutNPC sc = new com.mindpalace.entity.ScoutNPC("ScoutV", 7L, rooms, null);
+            boolean none = sc.currentVisit() == null;                          // before the first visit
+            String line = sc.patrolTick(6.0f);                                   // "VISIT <room> <book>"
+            boolean there = line != null && sc.currentVisit() != null
+                && line.startsWith("VISIT " + sc.currentVisit().getRepoName() + " ");
+            String next = sc.patrolTick(6.0f);
+            boolean moved = next != null && next.startsWith("VISIT " + sc.currentVisit().getRepoName() + " ");
+            sc.ageTick(sc.getTtlSeconds());                                      // retires
+            boolean retired = sc.currentVisit() == null;
+            sc.respawn();
+            return none && there && moved && retired && sc.currentVisit() == null;
+        }));
+
         return cs;
     }
 }

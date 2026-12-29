@@ -65,6 +65,9 @@ public class AgentManager {
     // Current context — written by the game thread, read from agent/drain
     // threads: volatile scalars + concurrent collections (#106).
     private volatile Room currentRoom;
+    /** #498 option 2 (Chris, 2026-12-28): the room the scout is visiting. Used ONLY while no player is in a room, and
+     *  a round there is read-only. Set by the engine every tick; null when the scout is retired or has not visited yet. */
+    private volatile Room scoutRoom;
     private volatile Book currentBook;
     private volatile String lastUserMessage;
     /** Concurrent: written by the game thread (setContext), read/copied by agent threads (#106). */
@@ -307,6 +310,25 @@ public class AgentManager {
     }
 
     // ── Context setters ──
+
+    public void setScoutRoom(Room room) { this.scoutRoom = room; }
+
+    /** The room a turn acts in: the player's when one is in a room, else the scout's, else none. Public for the hardening suite. */
+    public static Room pickToolRoom(Room player, Room scout) { return player != null ? player : scout; }
+
+    private Room toolRoom() { return pickToolRoom(currentRoom, scoutRoom); }
+
+    /** The tool names a round may offer. Writes need the quorum's approval AND a player's room: the scout's room is read-only
+     *  whatever the vote said. */
+    public static List<String> roundToolNames(boolean writesApproved, boolean scoutRoom) {
+        List<String> names = new ArrayList<>();
+        for (JsonObject t : TOOLS) {
+            JsonObject f = t.getAsJsonObject("function");
+            String name = f == null ? null : f.get("name").getAsString();
+            if (name != null && (("read_file".equals(name)) || (writesApproved && !scoutRoom))) names.add(name);
+        }
+        return names;
+    }
 
     public void setContext(Room room, Book book) {
         this.currentRoom = room;
@@ -1419,7 +1441,11 @@ public class AgentManager {
      * model call.
      */
     public void runToolLoop(boolean approvedOnly) {
-        if (!available || !running || currentRoom == null) return;
+        if (!available || !running) return;
+        if (toolRoom() == null) {
+            traceToolRound("tool-round-skipped", "no-room"); // before #498 this exit was silent: 729 of 729 cycles took it
+            return;
+        }
         String context = buildContext();
         if (context.isEmpty()) return;
 
@@ -1429,7 +1455,7 @@ public class AgentManager {
         // toolset, otherwise it is capped at read_file (cheaper and keeps the
         // loop alive while still gating writes).
         lastToolActions = null;  // stale from a previous cycle is worse than none
-        queueToolRound(context, approvedOnly);
+        queueToolRound(context, approvedOnly && currentRoom != null);
     }
 
     private void queueToolRound(String context, boolean writesApproved) {
@@ -1506,12 +1532,11 @@ public class AgentManager {
             // native tool calling and would silently no-op. Tool rounds use a model that
             // Ollama reports as tool-capable (the routed one if it is, else TOOL_MODEL).
             final String toolModel = toolRoundModel();
-            final List<JsonObject> roundTools = writesApproved
-                ? TOOLS
-                : TOOLS.stream().filter(t -> {
-                    JsonObject f = t.getAsJsonObject("function");
-                    return f != null && "read_file".equals(f.get("name").getAsString());
-                }).collect(java.util.stream.Collectors.toList());
+            final List<String> toolNames = roundToolNames(writesApproved, currentRoom == null);
+            final List<JsonObject> roundTools = TOOLS.stream().filter(t -> {
+                JsonObject f = t.getAsJsonObject("function");
+                return f != null && toolNames.contains(f.get("name").getAsString());
+            }).collect(java.util.stream.Collectors.toList());
             List<Map<String, String>> msgs = new ArrayList<>();
             // Static instructions FIRST, the per-turn context line LAST: Ollama reuses work on an unchanged
             // prompt prefix, and this order measured 13.2 s -> 2.7 s prompt eval per call (llama3.2:1b, 363 tokens).
@@ -1730,8 +1755,14 @@ public class AgentManager {
     private String executeToolOnce(OllamaClient.ToolCall call) {
         // Single read: currentRoom changing mid-call must not misattribute a
         // file op to the wrong repo (the issue's double-read race, #106).
-        Room room = currentRoom;
+        Room room = toolRoom();
         if (room == null) return "no room context";
+        if (currentRoom == null && !"read_file".equals(call.name)) {
+            // #498 option 2: nobody is in a room, so this is the scout's room, and it is read-only. The tool list already
+            // leaves writes out; this refuses a call the model makes anyway. Worded like the other refusals.
+            String verb = call.name == null ? "tool" : call.name.replace("_file", "");
+            return verb + " refused (#498): the scout's room is read-only while no player is in a room. Nothing was written.";
+        }
         String repo = room.getRepoName();
         try {
             JsonObject args = gson.fromJson(call.arguments, JsonObject.class);
@@ -1910,11 +1941,13 @@ public class AgentManager {
         if (lastUserMessage != null && !lastUserMessage.isEmpty()) {
             sb.append("Last player message: ").append(lastUserMessage).append("\n");
         }
-        if (currentRoom != null) {
-            sb.append("Current room: ").append(currentRoom.getRepoName())
-              .append(" (").append(currentRoom.getLanguage()).append(")")
-              .append(" — ").append(currentRoom.getBooks().size()).append(" books\n");
-            sb.append("Last commit: ").append(currentRoom.getLastCommit()).append("\n");
+        Room here = toolRoom();
+        if (here != null) {
+            sb.append(currentRoom == null ? "Scout's room (read-only, nobody is in a room): " : "Current room: ")
+              .append(here.getRepoName())
+              .append(" (").append(here.getLanguage()).append(")")
+              .append(" — ").append(here.getBooks().size()).append(" books\n");
+            sb.append("Last commit: ").append(here.getLastCommit()).append("\n");
         }
         if (currentBook != null) {
             sb.append("Current book: ").append(currentBook.getFilename())

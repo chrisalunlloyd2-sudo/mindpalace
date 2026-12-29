@@ -1885,6 +1885,13 @@ public class GameEngine {
             if (player.getCurrentRoom() != null && agentManager != null) {
                 agentManager.setContext(player.getCurrentRoom(), null);
             }
+            // #498 option 2 (Chris, 2026-12-28 12:48 CST): with nobody in a room, the tool agent reads in the room the
+            // scout is visiting. Read-only; AgentManager ignores this while a player is in a room.
+            if (agentManager != null) {
+                com.mindpalace.world.Room visit = null;
+                for (AgentNPC n : npcs) if (n instanceof ScoutNPC sc) { visit = sc.currentVisit(); break; }
+                agentManager.setScoutRoom(visit);
+            }
 
             // Book click detection — left click in a room (not while teleporter open)
             if (input.isLeftClick() && player.getCurrentRoom() != null && !teleportMenu) {
