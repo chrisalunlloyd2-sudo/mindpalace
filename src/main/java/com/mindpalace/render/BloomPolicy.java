@@ -120,15 +120,19 @@ public final class BloomPolicy {
         public float restoreThreshold() { return prevThreshold; }
         public int restorePasses() { return prevPasses; }
 
-        /**
-         * What to write back for the threshold at the end (STUB for the red step: ignores the live value, the old behaviour).
-         * The real rule: the recorded look comes back only if the live value is still the one the pulse wrote; if someone else
-         * (the ESC-menu slider today, any future writer) changed it meanwhile, their value stays.
-         */
-        public float thresholdToRestore(float liveNow) { return prevThreshold; }
+        /** How far the live threshold may drift from what the pulse wrote and still count as untouched (float wobble, not an edit). */
+        public static final float EDIT_TOLERANCE = 1e-4f;
 
-        /** Same rule for the blur passes (STUB for the red step). */
-        public int passesToRestore(int liveNow) { return prevPasses; }
+        /**
+         * What to write back for the threshold at the end. The recorded look comes back only if the live value is still the one the
+         * pulse wrote; if someone else changed it meanwhile (the ESC-menu slider today, any future writer) their value stays.
+         */
+        public float thresholdToRestore(float liveNow) {
+            return Math.abs(liveNow - PULSE_THRESHOLD) <= EDIT_TOLERANCE ? prevThreshold : liveNow;
+        }
+
+        /** Same rule for the blur passes. */
+        public int passesToRestore(int liveNow) { return liveNow == PULSE_PASSES ? prevPasses : liveNow; }
     }
 
     /** Result of building the bloom framebuffers. */
