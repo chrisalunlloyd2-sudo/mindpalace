@@ -25,6 +25,7 @@ public class ScoutNPC extends AgentNPC {
 
     private final List<Room> visitOrder;   // fixed rotation (deterministic)
     private int visitIndex = 0;
+    private Room lastRoom;                 // #498 option 2: the room of the latest visit, null before the first
     private float emitCooldown;            // seconds until the next VISIT line
     private static final float DWELL = 6f; // seconds per room
 
@@ -49,6 +50,7 @@ public class ScoutNPC extends AgentNPC {
 
         Room target = visitOrder.get(visitIndex % visitOrder.size());
         visitIndex++;
+        lastRoom = target;
 
         // Arrive at the room center (deterministic ledger tick — the body's
         // walk animation rides the inherited AgentNPC.update state machine).
@@ -60,6 +62,10 @@ public class ScoutNPC extends AgentNPC {
             : target.getBooks().get(0).getFilename();
         return "VISIT " + target.getRepoName() + " " + book;
     }
+
+    /** #498 option 2: the room the scout is visiting now, or null before its first visit, after it retires, and after it
+     *  respawns until the next visit. Game thread. */
+    public Room currentVisit() { return retired ? null : lastRoom; }
 
     /** Deterministic visit-ledger read (selftest bridge). */
     public Room peekNextRoom() {
@@ -127,6 +133,7 @@ public class ScoutNPC extends AgentNPC {
         generation++;
         Random rng = new Random(baseSeed + generation * 1000L);
         this.visitIndex = visitOrder.isEmpty() ? 0 : rng.nextInt(visitOrder.size());
+        this.lastRoom = null;
         this.emitCooldown = DWELL;
         this.ageSeconds = 0f;
         this.retired = false;
