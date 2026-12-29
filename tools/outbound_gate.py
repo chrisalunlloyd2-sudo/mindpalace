@@ -37,6 +37,7 @@ Usage:
 Exit: 0 = no blockers, 1 = blockers found, 2 = bad usage.
 """
 import argparse
+import datetime
 import hashlib
 import json
 import math
@@ -261,8 +262,8 @@ def _private_names_from_json(path):
     return out
 
 
-def private_repo_names():
-    """Lower-cased private repo names (>=3 chars); [] = nothing learned (no-op)."""
+def _explicit_private_names():
+    """Names from the env var or config/private_repos.json: lists someone wrote by hand. They carry no date."""
     raw = (os.environ.get(PRIVATE_REPOS_ENV) or "").strip()
     names = []
     if raw:
@@ -270,12 +271,22 @@ def private_repo_names():
                  else [x.strip() for x in raw.split(",") if x.strip()])
     if not names:
         names = _private_names_from_json(CONFIG_PRIVATE_REPOS)
+    return names
+
+
+def private_repo_names():
+    """Lower-cased private repo names (>=3 chars); [] = nothing learned (no-op)."""
+    names = _explicit_private_names()
     if not names:
         names = _private_names_from_json(DEFAULT_PRIVATE_REPOS_JSON)
     return sorted({n.lower() for n in names if isinstance(n, str) and len(n) >= 3})
 
 
-# Freshness of the sweep's private-name list (#472). STUB for the red step: never refuses.
+# Freshness of the sweep's private-name list (#472). The list protects less every day it is not refreshed, so a public
+# (github) post is held when the sweep's latest.json is older than the limit. One finding in the gate's usual shape;
+# the preview is the refusal line: it names the stale input, its age and the limit (same shape as gate_pr.sh's REFUSED line).
+# Lists typed by hand (env var, config file) carry no date and are never judged. Default limit 7 days: the sweep is run
+# about every two days today and nothing refreshes it nightly yet, so a shorter limit would hold every post.
 NAMES_MAX_AGE_ENV = "MINDPALACE_PRIVATE_NAMES_MAX_AGE_DAYS"
 NAMES_MAX_AGE_DAYS = 7
 
@@ -284,8 +295,40 @@ def _today():
     return datetime.date.today()
 
 
+def _names_max_age_days():
+    try:
+        n = int((os.environ.get(NAMES_MAX_AGE_ENV) or "").strip())
+    except ValueError:
+        return NAMES_MAX_AGE_DAYS
+    return n if n >= 0 else NAMES_MAX_AGE_DAYS
+
+
 def private_names_freshness(today=None):
-    return None
+    """Return one finding dict if the sweep list is too old to trust, else None (fresh, or the rule does not apply)."""
+    if _explicit_private_names():
+        return None
+    path = Path(DEFAULT_PRIVATE_REPOS_JSON)
+    if not _private_names_from_json(path):
+        return None   # nothing learned at all: the no-private-repo-list rule already holds the post
+    limit = _names_max_age_days()
+    made = None
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(d, dict) and d.get("generated"):
+            made = datetime.date.fromisoformat(str(d["generated"])[:10])
+    except (OSError, ValueError):
+        made = None
+    if made is None:
+        age_txt = "undated"
+    else:
+        age = ((today or _today()) - made).days
+        if 0 <= age <= limit:
+            return None
+        age_txt = "future" if age < 0 else "%dd" % age
+    preview = "REFUSED class=stale-input input=%s age=%s threshold=%dd generated=%s" % (
+        path.name, age_txt, limit, made.isoformat() if made else "none")
+    return {"category": "private_repo", "severity": "blocker", "rule": "private-names-stale",
+            "line": 1, "preview": preview, "length": len(preview)}
 
 
 def approvals_path():
