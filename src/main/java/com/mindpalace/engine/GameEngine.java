@@ -1122,7 +1122,7 @@ public class GameEngine {
         Room room = rooms.get(o.roomIndex());
         AgentNPC p = new AgentNPC(o.name(), AgentNPC.Role.CRITIC, o.seed(), knowledgeGraph);
         p.setAvatar(com.mindpalace.avatar.AvatarLibrary.random(o.seed()));
-        if (room.getRoomCenter() != null) p.setPosition(new Vector3f(room.getRoomCenter()).add(0.8f, 1.0f, 0.8f));
+        p.standAtDoor(room);
         npcs.add(p);
         String where = room.getRepoName() != null ? room.getRepoName() : ("room " + o.roomIndex());
         System.out.println("[Spawner] new player " + o.name() + " in " + where + " ("
@@ -1151,15 +1151,12 @@ public class GameEngine {
             System.out.println("[NPC] Ollama unavailable — agents run on KV/KG fallback");
         }
 
-        // Place them at the first two rooms' centers (or hallway start if empty)
+        // Place them at the first two rooms' doors (or hallway start if empty)
         List<Room> rooms = world.getRooms();
         if (!rooms.isEmpty()) {
             Room r0 = rooms.get(0);
-            if (r0.getRoomCenter() != null) explorer.setPosition(new Vector3f(r0.getRoomCenter()).add(0, 1.0f, 0));
-            if (rooms.size() > 1 && rooms.get(1).getRoomCenter() != null)
-                critic.setPosition(new Vector3f(rooms.get(1).getRoomCenter()).add(0, 1.0f, 0));
-            else if (r0.getRoomCenter() != null)
-                critic.setPosition(new Vector3f(r0.getRoomCenter()).add(1.5f, 1.0f, 0));
+            explorer.standAtDoor(r0);
+            critic.standAtDoor(rooms.size() > 1 ? rooms.get(1) : r0);
         }
         npcs.add(explorer);
         npcs.add(critic);
@@ -1168,8 +1165,7 @@ public class GameEngine {
         // the rooms and reports "[Scout] VISIT <room> <book>" lines. No SLM
         // brain (zero quota), visits driven by the game-thread tick.
         ScoutNPC scout = new ScoutNPC("Scout", 79L, rooms, knowledgeGraph);
-        if (!rooms.isEmpty() && rooms.get(0).getRoomCenter() != null)
-            scout.setPosition(new Vector3f(rooms.get(0).getRoomCenter()).add(-1.5f, 1.0f, 0));
+        if (!rooms.isEmpty()) scout.standAtDoor(rooms.get(0));
         npcs.add(scout);
         System.out.println("[NPC] Scout on patrol (" + rooms.size() + " rooms in rotation)");
     }

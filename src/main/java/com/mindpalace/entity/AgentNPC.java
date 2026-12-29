@@ -114,20 +114,56 @@ public class AgentNPC {
      *  spawn at (0,1,0) = corridor center and never legally enter rooms, so
      *  the walls for an NPC are the hallway bounds themselves. */
     private void clampToCorridor() {
-        if (hallways == null || hallways.isEmpty()) return;
+        Hallway hall = hallwayHere();
+        if (hall == null) return;
         float hw = WorldBuilder.HALLWAY_WIDTH / 2f - 0.1f;
         float r = NPC_RADIUS;
         if (position.x < -hw + r) position.x = -hw + r;
         if (position.x > hw - r) position.x = hw - r;
-        if (position.z < -55f) position.z = -55f;
-        float maxZ = -55f;
-        for (Hallway hall : hallways) {
-            if (Math.abs(position.y - hall.getStart().y) < 1.5f) {
-                maxZ = hall.getEnd().z;
-                break;
-            }
+        position.z = Math.max(hall.getStart().z + r, Math.min(hall.getEnd().z - r, position.z));
+    }
+
+    /** #467: the hallway under this body, by nearest floor height. The old test could match no hallway at all, and
+     *  the clamp then threw the bot to z = -55, outside the building. Null only before the world has hallways. */
+    private Hallway hallwayHere() {
+        Hallway best = null;
+        float bestGap = Float.MAX_VALUE;
+        if (hallways != null) for (Hallway h : hallways) {
+            float gap = Math.abs(position.y - 1.0f - h.getStart().y); // a body's position is 1.0 above its floor
+            if (gap < bestGap) { best = h; bestGap = gap; }
         }
-        if (position.z > maxZ - r) position.z = maxZ - r;
+        return best;
+    }
+
+    /** #467: head for a room's door. False when it can't be walked to: floors connect only by teleporter, which
+     *  bots don't use, and walking to an upstairs room meant pushing against the end wall of this floor. */
+    private boolean walkTo(Room dest) {
+        if (dest == null || dest.getRoomCenter() == null) return false;
+        Hallway here = hallwayHere();
+        if (here != null && dest.getFloor() != here.getFloor()) return false;
+        currentRoom = dest;
+        target = new Vector3f(dest.getRoomCenter());
+        target.y = position.y;
+        projectToDoorLine(dest.getDoorPosition()); // H13b door-line target (step 60)
+        state = State.WALKING;
+        stateTimer = position.distance(target) / speed + 1f; // a flat 8 s covered 20 units of a 46-unit hallway
+        return true;
+    }
+
+    /** #467: put this bot on the corridor side of a room's door, on that room's floor. */
+    public void standAtDoor(Room room) {
+        if (room == null || room.getDoorPosition() == null) return;
+        projectToDoorLine(room.getDoorPosition());
+        stand(target);
+    }
+
+    /** Stand still at p until the next decision. */
+    protected void stand(Vector3f p) {
+        setPosition(p);
+        target = new Vector3f(p);
+        state = State.IDLE;
+        stateTimer = 0f;
+        bobPhase = 0f;
     }
 
     /** Project the walk target onto the corridor-side door line so a clamped
@@ -143,7 +179,7 @@ public class AgentNPC {
         float px = door.x;
         if (px > hw) px = hw - r;
         else if (px < -hw) px = -hw + r;
-        target.set(px, 1.0f, door.z);
+        target.set(px, door.y, door.z); // a door sits 1.0 above its own floor
     }
 
     private void arrive(List<Room> rooms) {
@@ -189,15 +225,7 @@ public class AgentNPC {
         }
 
         // Deterministic fallback: pick a destination using the KG
-        Room dest = pickDestination(rooms);
-        if (dest != null && dest.getRoomCenter() != null) {
-            currentRoom = dest;
-            target = new Vector3f(dest.getRoomCenter());
-            target.y = 1.0f;
-            projectToDoorLine(dest.getDoorPosition()); // H13b door-line target (step 60)
-            state = State.WALKING;
-            stateTimer = 8f;
-        } else {
+        if (!walkTo(pickDestination(rooms))) {
             state = State.IDLE;
             stateTimer = 2f;
         }
@@ -226,17 +254,7 @@ public class AgentNPC {
     /** Apply an SLM-chosen action to the body. */
     private void applyAction(BehaviorTree.Action action, List<Room> rooms) {
         switch (action) {
-            case WALK_TO_ROOM -> {
-                Room dest = pickDestination(rooms);
-                if (dest != null && dest.getRoomCenter() != null) {
-                    currentRoom = dest;
-                    target = new Vector3f(dest.getRoomCenter());
-                    target.y = 1.0f;
-                    projectToDoorLine(dest.getDoorPosition()); // H13b door-line target (step 60)
-                    state = State.WALKING;
-                    stateTimer = 8f;
-                }
-            }
+            case WALK_TO_ROOM -> walkTo(pickDestination(rooms));
             case READ_BOOK -> {
                 // Snapshot once: a concurrent book removal could throw between
                 // isEmpty / size / get calls on the live list (issue #12)
@@ -276,7 +294,11 @@ public class AgentNPC {
         }
     }
 
-    private Room pickDestination(List<Room> rooms) {
+    private Room pickDestination(List<Room> all) {
+        Hallway here = hallwayHere();
+        List<Room> rooms = new ArrayList<>(); // #467: only this floor can be walked to
+        for (Room r : all) if (here == null || r.getFloor() == here.getFloor()) rooms.add(r);
+        if (rooms.isEmpty()) return null;
         // Explorer: wander toward rooms it's curious about (KV curiosity)
         // Critic: patrol — walk to adjacent rooms (KG neighbors)
         if (role == Role.CRITIC && currentRoom != null) {
@@ -287,8 +309,10 @@ public class AgentNPC {
         }
         // District clustering: prefer same district (KG)
         if (currentRoom != null && kv.roll("focus")) {
-            Room same = kg.randomRoomInDistrict(currentRoom, rand);
-            if (same != currentRoom) return same;
+            String wing = kg.districtOf(currentRoom);
+            List<Room> same = new ArrayList<>();
+            for (Room r : rooms) if (r != currentRoom && wing.equals(kg.districtOf(r))) same.add(r);
+            if (!same.isEmpty()) return same.get(rand.nextInt(same.size()));
         }
         // Fallback: random room
         return rooms.get(rand.nextInt(rooms.size()));
@@ -327,12 +351,7 @@ public class AgentNPC {
         if (room == null || room.getRoomCenter() == null) return;
         // Only move if curious enough (KV-driven) — otherwise keep current path
         if (!kv.roll("curiosity")) return;
-        currentRoom = room;
-        target = new Vector3f(room.getRoomCenter());
-        target.y = 1.0f;
-        projectToDoorLine(room.getDoorPosition()); // H13b door-line target (step 60)
-        state = State.WALKING;
-        stateTimer = 10f;
+        walkTo(room);
     }
 
     public String getLatestGossip() {
@@ -363,6 +382,8 @@ public class AgentNPC {
     public Vector3f getPosition() { return position; }
     public void setPosition(Vector3f p) { this.position = new Vector3f(p); }
     public State getState() { return state; }
+    /** True while the body should be moving (the stuck watchdog only looks then). */
+    public boolean isWalking() { return state == State.WALKING || state == State.CARRYING; }
     public Room getCurrentRoom() { return currentRoom; }
     public Book getCurrentBook() { return currentBook; }
     public TodoCrystal getCarriedCrystal() { return carriedCrystal; }

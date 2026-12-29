@@ -1,6 +1,7 @@
 package com.mindpalace.entity;
 
 import com.mindpalace.agent.KnowledgeGraph;
+import com.mindpalace.world.Hallway;
 import com.mindpalace.world.Room;
 import org.joml.Vector3f;
 import java.util.List;
@@ -27,6 +28,17 @@ public class ScoutNPC extends AgentNPC {
     private int visitIndex = 0;
     private float emitCooldown;            // seconds until the next VISIT line
     private static final float DWELL = 6f; // seconds per room
+    private Room visiting;                 // #467: the room the scout stands in; null when not on patrol
+
+    /** #467: during a visit the scout stands in the room. The inherited walk used to clamp it out through the wall
+     *  one tick after it arrived. */
+    @Override
+    public void update(float dt, List<Room> rooms, List<Hallway> hallways) {
+        if (visiting == null) super.update(dt, rooms, hallways);
+    }
+
+    @Override
+    public boolean isWalking() { return visiting == null && super.isWalking(); }
 
     /** Build the visit rotation from the room list. The seed only offsets the
      *  starting index (same seed -> same start, same cycle thereafter). */
@@ -52,8 +64,10 @@ public class ScoutNPC extends AgentNPC {
 
         // Arrive at the room center (deterministic ledger tick — the body's
         // walk animation rides the inherited AgentNPC.update state machine).
-        if (target.getRoomCenter() != null) {
-            setPosition(new Vector3f(target.getRoomCenter()).add(0f, 1.0f, 0f));
+        if (target.getRoomCenter() != null && target.getDoorPosition() != null) {
+            visiting = target;
+            Vector3f c = target.getRoomCenter(); // mid-height of the room; the door's y is standing height
+            stand(new Vector3f(c.x, target.getDoorPosition().y, c.z));
         }
         String book = target.getBooks().isEmpty()
             ? "-"
@@ -108,6 +122,8 @@ public class ScoutNPC extends AgentNPC {
         ageSeconds += dt;
         if (ageSeconds >= BOT_TTL_SECONDS) {
             retired = true;
+            standAtDoor(visiting); // patrol over: back to the corridor, not through the wall
+            visiting = null;
             return true;
         }
         return false;
