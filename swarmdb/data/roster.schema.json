@@ -1,16 +1,96 @@
 {
   "schema_version": 1,
   "title": "agent roster entry = the record envelope plus the agent fields below (one JSON object per line)",
-  "note": "SPEC-UNREAD: format picked in the drive message (JSONL, one record per agent); registry.jsonl conventions could not be read here, so the envelope (id, ts, regions, source) is reused",
+  "note": "Revised 2026-12-29 for the stages/cycles spec (component 7): every swarm member is classified LLM-driven or deterministic and carries its stage, cadence, state inputs and perspective. The values per agent are rows in the roster file; the rules below are the spec's own constraints. Field names are Muse's pick, logged. SUPPORT (serves the pipeline or its users, not one of the six stages) is a pick, logged.",
   "extra_fields": {
-    "name":           {"type": "string", "required": true, "min_len": 1, "max_len": 48, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
-    "role":           {"type": "string", "required": true, "min_len": 1, "max_len": 200},
-    "lane":           {"type": "string", "required": true, "min_len": 1, "max_len": 64},
-    "stores_read":    {"type": "store_list", "required": true},
-    "stores_deposit": {"type": "store_list", "required": true},
-    "status":         {"type": "enum", "required": true, "values": ["proposed", "active", "paused", "retired"]},
-    "aliases":        {"type": "string_list", "required": false}
+    "name": {
+      "type": "string",
+      "required": true,
+      "min_len": 1,
+      "max_len": 48,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+    },
+    "role": {
+      "type": "string",
+      "required": true,
+      "min_len": 1,
+      "max_len": 200
+    },
+    "lane": {
+      "type": "string",
+      "required": true,
+      "min_len": 1,
+      "max_len": 64
+    },
+    "stores_read": {
+      "type": "store_list",
+      "required": true
+    },
+    "stores_deposit": {
+      "type": "store_list",
+      "required": true
+    },
+    "status": {
+      "type": "enum",
+      "required": true,
+      "values": [
+        "proposed",
+        "active",
+        "paused",
+        "retired"
+      ]
+    },
+    "aliases": {
+      "type": "string_list",
+      "required": false
+    },
+    "classification": {
+      "type": "enum",
+      "required": true,
+      "values": [
+        "llm",
+        "deterministic"
+      ]
+    },
+    "stage": {
+      "type": "enum",
+      "required": true,
+      "values": [
+        "SUGGEST",
+        "SELECT",
+        "BUILD",
+        "VERIFY",
+        "CORRELATE",
+        "FEED",
+        "SUPPORT"
+      ]
+    },
+    "cadence": {
+      "type": "string",
+      "required": true,
+      "min_len": 1,
+      "max_len": 24,
+      "pattern": "^(on-demand|continuous|[0-9]{1,3}/day|[0-9]{1,2} rounds/night)$"
+    },
+    "state_inputs": {
+      "type": "store_list",
+      "required": true
+    },
+    "perspective": {
+      "type": "string",
+      "required": true,
+      "min_len": 1,
+      "max_len": 300
+    }
   },
-  "unique": ["name", "id"],
-  "needs_a_store": "stores_read and stores_deposit may not both be empty"
+  "unique": [
+    "name",
+    "id"
+  ],
+  "needs_a_store": "stores_read and stores_deposit may not both be empty",
+  "rules": {
+    "build_is_deterministic": "stage BUILD requires classification deterministic (BUILD is deterministic only)",
+    "suggest_is_llm_and_never_commits": "stage SUGGEST requires classification llm, and may not deposit to the gemstore or the nmctstore (a suggestion is not a commitment or a seal)",
+    "inputs_are_readable": "every state input must be a store the agent may read (everything reaches an agent through the dispenser)"
+  }
 }

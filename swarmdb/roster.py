@@ -1,5 +1,6 @@
 """Agent roster (TODO 6): JSONL, one record per agent. Each line is the record envelope (id, ts, regions, source) plus name, role,
-lane (home lane/node), stores it may read and deposit to (always through the dispenser), and status. The roster is DATA; this module
+lane (home lane/node), stores it may read and deposit to (always through the dispenser), status, and (stages/cycles spec)
+classification (llm | deterministic), stage, cadence, state inputs and perspective: what the agent knew when it voted or acted. The roster is DATA; this module
 only validates and answers permission questions for the dispenser.
 
     entries = load_roster(path)            # raises RosterError listing every problem
@@ -40,6 +41,7 @@ def validate_entries(entries, vocabulary=None):
             continue
         if not (e.get("stores_read") or e.get("stores_deposit")):
             errs.append(f"{tag}: lists no store to read or deposit to")
+        errs += [f"{tag}: {m}" for m in _stage_rules(e)]
         for k in ros["unique"]:
             v = e.get(k)
             if v is None:
@@ -48,6 +50,32 @@ def validate_entries(entries, vocabulary=None):
                 errs.append(f"{tag}: duplicate {k} {v!r} (also entry {seen[k][v]})")
             seen[k][v] = i
     return errs
+
+
+NO_COMMIT_STORES = ("gemstore", "nmctstore")
+
+
+def _stage_rules(e):
+    """The spec's own constraints on a roster entry (stages/cycles, component 7)."""
+    out = []
+    stage, cls = e.get("stage"), e.get("classification")
+    if stage == "BUILD" and cls is not None and cls != "deterministic":
+        out.append("stage BUILD must be deterministic")
+    if stage == "SUGGEST":
+        if cls is not None and cls != "llm":
+            out.append("stage SUGGEST is the LLM stage (classification must be llm)")
+        bad = [s for s in (e.get("stores_deposit") or []) if s in NO_COMMIT_STORES]
+        if bad:
+            out.append("a SUGGEST agent never commits: it may not deposit to " + ", ".join(bad))
+    ins, rd = e.get("state_inputs"), e.get("stores_read")
+    if isinstance(ins, list) and isinstance(rd, list):
+        out += [f"state input {s!r} is not a store this agent may read" for s in ins if s in schema_store_names() and s not in rd]
+    return out
+
+
+def schema_store_names():
+    from . import stores
+    return set(stores.load_spec()["stores"])
 
 
 def load_roster(path):
@@ -80,3 +108,9 @@ class Roster:
         e = self.get(who)
         return (bool(e) and e["status"] != "retired" and store in e["stores_deposit"]
                 and set(regions) <= set(e["regions"]))
+
+
+    def knew(self, who):
+        """What the agent could see through the dispenser: (stores it takes as state inputs, regions it is cleared for)."""
+        e = self.get(who)
+        return None if e is None else {"stores": list(e["state_inputs"]), "regions": list(e["regions"]), "perspective": e["perspective"]}

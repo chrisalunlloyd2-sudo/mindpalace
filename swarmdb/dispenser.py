@@ -2,7 +2,7 @@
 
     d = Dispenser(base_dir, roster=Roster(entries))
     packet = d.dispense("agent-a", context="tune the smoother filter", from_stores=["gemstore", "giststore"])
-    d.deposit("agent-b", "giststore", record)
+    d.deposit("agent-b", "giststore", record)           # every call carries a correlation id (given, or minted here) into the action log
 
 context -> region codes (keywords in the vocabulary) -> candidates from each store -> ranked by weight x recency x region fit ->
 ONE packet, bounded by a fixed token budget: one header line per record, a body only for the top hits. No agent writes a store
@@ -34,9 +34,9 @@ def load_config(path=None):
 
 
 class Packet:
-    def __init__(self, text, tokens, budget, items, regions, counts, candidates, dropped, note=None):
+    def __init__(self, text, tokens, budget, items, regions, counts, candidates, dropped, note=None, corr=None):
         self.text, self.tokens, self.budget, self.items = text, tokens, budget, items
-        self.regions, self.counts, self.candidates, self.dropped, self.note = regions, counts, candidates, dropped, note
+        self.regions, self.counts, self.candidates, self.dropped, self.note, self.corr = regions, counts, candidates, dropped, note, corr
 
     def __len__(self):
         return len(self.items)
@@ -84,33 +84,80 @@ class Dispenser:
         return [c for _, _, c in sorted(hits)][: self.cfg["max_context_regions"]]
 
     # ---- deposit ----
-    def deposit(self, who, store, record):
+    def deposit(self, who, store, record, corr=None):
+        """The one door in. Stamps source (= who), ts and the correlation id; the action log gets who, regions, count, store and result."""
         if not isinstance(who, str) or not who:
             raise Denied("a deposit needs a named depositor")
         regions = list(record.get("regions") or [])
+        corr = corr or record.get("corr") or actionlog.new_corr("dep", self.clock)
         if self.roster is not None and not self.roster.may_deposit(who, store, regions):
-            self.log.log(who, "deny-deposit", store, regions or None, 0, False, "not allowed to deposit to this store or region")
+            self.log.log(who, "deny-deposit", store, regions or None, 0, False, "not allowed to deposit to this store or region", corr)
             raise Denied(f"{who!r} may not deposit to {store} for regions {regions}")
         if record.get("source") not in (None, who):
-            self.log.log(who, "deny-deposit", store, regions or None, 0, False, "source does not match the depositor")
+            self.log.log(who, "deny-deposit", store, regions or None, 0, False, "source does not match the depositor", corr)
             raise Denied("a record's source must be the depositor")
         rec = dict(record)
         rec["source"] = who
+        rec["corr"] = corr
         rec.setdefault("ts", int(self.clock()))
         try:
             stores.put(self._conn(store), store, rec, self.token, hold_sink=self.log.event)
         except Exception as e:
-            self.log.log(who, "deposit", store, regions or None, 0, False, type(e).__name__)
+            self.log.log(who, "deposit", store, regions or None, 0, False, type(e).__name__, corr)
             raise
-        self.log.log(who, "deposit", store, rec["regions"], 1, True, rec["id"])
+        self.log.log(who, "deposit", store, rec["regions"], 1, True, rec["id"], corr)
         return rec
+
+    def deposit_many(self, who, store, records, corr=None):
+        """The one door in, for a batch: up to batch_max records of one store in ONE transaction (one commit, one fsync, all or nothing).
+        Same checks as deposit() for every record; ONE action-log row (who, union of regions, count, store, result) under one chain."""
+        if not isinstance(who, str) or not who:
+            raise Denied("a deposit needs a named depositor")
+        corr = corr or actionlog.new_corr("dep", self.clock)
+        regions = sorted({c for r in records for c in (r.get("regions") or [])})
+        if self.roster is not None and not self.roster.may_deposit(who, store, regions):
+            self.log.log(who, "deny-deposit", store, regions or None, 0, False, "not allowed to deposit to this store or region", corr)
+            raise Denied(f"{who!r} may not deposit to {store} for regions {regions}")
+        if any(r.get("source") not in (None, who) for r in records):
+            self.log.log(who, "deny-deposit", store, regions or None, 0, False, "source does not match the depositor", corr)
+            raise Denied("a record's source must be the depositor")
+        now, out = int(self.clock()), []
+        for r in records:
+            rec = dict(r, source=who, corr=corr)
+            rec.setdefault("ts", now)
+            out.append(rec)
+        try:
+            n = stores.put_many(self._conn(store), store, out, self.token, hold_sink=self.log.event, corr=corr)
+        except Exception as e:
+            self.log.log(who, "deposit", store, regions or None, 0, False, type(e).__name__, corr)
+            raise
+        self.log.log(who, "deposit", store, regions or None, n, True, f"batch of {n}", corr)
+        return out
+
+    # ---- the region vocabulary is data in the gemstore ----
+    def seed_vocabulary(self, records=None, corr=None):
+        """Deposit the region vocabulary into the gemstore as records of kind 'region' (id region:<code>, regions [code], weight 1.0).
+        Goes through deposit() like everything else, so each one is logged. Idempotent: a code already there is left alone
+        (supersede, don't edit). Returns the codes added."""
+        recs = records if records is not None else schema.load_vocabulary()[1]
+        corr = corr or actionlog.new_corr("vocab", self.clock)
+        have = {r["id"] for r in stores.query(self._conn("gemstore"), kind="region", limit=10000)}
+        added = []
+        for r in recs:
+            code = r["regions"][0]
+            if f"region:{code}" in have:
+                continue
+            self.deposit("dispenser", "gemstore", {"id": f"region:{code}", "regions": [code], "weight": 1.0, "kind": "region",
+                                                   "body": r.get("body", ""), "meta": dict(r.get("meta") or {})}, corr=corr)
+            added.append(code)
+        return added
 
     # ---- dispense ----
     def _candidates(self, store, regions):
         conn, k = self._conn(store), self.cfg["candidates_per_store"]
         seen, out = set(), []
         for order in ("weight", "ts"):
-            for r in stores.query(conn, regions=regions, limit=k, order=order):
+            for r in stores.query(conn, regions=regions, limit=k, order=order, exclude_kinds=self.cfg.get("exclude_kinds")):
                 if r["id"] not in seen:
                     seen.add(r["id"])
                     r["store"] = store
@@ -125,32 +172,45 @@ class Dispenser:
         fit = len(q & r) / float(len(q | r)) if q else 1.0
         return w * recency * fit
 
-    def dispense(self, who, context=None, regions=None, from_stores=None, budget=None):
+    def dispense(self, who, context=None, regions=None, from_stores=None, budget=None, corr=None, max_items=None):
         stores_ = list(from_stores) if from_stores else list(self.cfg["stores_default"])
+        corr = corr or actionlog.new_corr("dsp", self.clock)
         budget = int(budget if budget is not None else self.cfg["token_budget"])
         if not isinstance(who, str) or not who:
             raise Denied("a dispense needs a named requester")
         if budget < self.cfg["min_budget_tokens"]:
             raise BudgetTooSmall(f"budget {budget} is below the minimum {self.cfg['min_budget_tokens']}")
+        explicit = bool(regions)
         regions = list(regions) if regions else self.context_regions(context or "")
+        max_items = int(max_items if max_items is not None else (self.cfg.get("max_items") or 0))
+        e = self.roster.get(who) if self.roster is not None else None
         for s in stores_:
             if s not in self.spec["stores"]:
                 raise ValueError(f"unknown store {s!r}")
             if self.roster is not None and not self.roster.may_read(who, s):
-                self.log.log(who, "deny-dispense", s, regions or None, 0, False, "not allowed to read this store")
+                self.log.log(who, "deny-dispense", s, regions or None, 0, False, "not allowed to read this store", corr)
                 raise Denied(f"{who!r} may not read {s}")
+        if e is not None:                                    # perspective: an agent sees only the regions it is cleared for
+            outside = [r for r in regions if r not in e["regions"]]
+            if outside and explicit:
+                self.log.log(who, "deny-dispense", "+".join(stores_), outside, 0, False, "region outside this agent's perspective", corr)
+                raise Denied(f"{who!r} is not cleared for regions {outside}")
+            regions = [r for r in regions if r in e["regions"]]
         if not regions:
-            pkt = self._build(who, [], [], stores_, budget, 0, note="no region matched the context")
-            self.log.log(who, "dispense", "+".join(stores_), None, 0, True, "no region matched")
+            pkt = self._build(who, [], [], stores_, budget, 0, note="no region matched the context", max_items=max_items)
+            pkt.corr = corr
+            self.log.log(who, "dispense", "+".join(stores_), None, 0, True, "no region matched", corr)
             return pkt
         now = int(self.clock())
         cands = [r for s in stores_ for r in self._candidates(s, regions)]
         for r in cands:
             r["score"] = self.score(r, regions, now)
         cands.sort(key=lambda r: (-r["score"], r["store"], r["id"]))
-        pkt = self._build(who, regions, cands, stores_, budget, len(cands))
+        pkt = self._build(who, regions, cands, stores_, budget, len(cands), max_items=max_items)
+        pkt.corr = corr
         self.log.log(who, "dispense", "+".join(stores_), regions, len(pkt.items), True,
-                     f"candidates={len(cands)} tokens={pkt.tokens}/{budget}")
+                     f"candidates={len(cands)} tokens={pkt.tokens}/{budget}", corr,
+                     extra={"ids": pkt.ids()[: int(self.cfg.get("trace_ids", 50))]})      # what the agent was shown: a vote traces to this
         return pkt
 
     def _header(self, r, now):
@@ -158,14 +218,18 @@ class Dispenser:
         day = time.strftime("%Y-%m-%d", time.gmtime(r["ts"]))
         return f"[{r['store']}] {r['id']} | {day} | {'+'.join(r['regions'])} | {'w%.2f' % w if w is not None else 'w-'} | {r['source']} | s{r['score']:.3f}"
 
-    def _build(self, who, regions, cands, stores_, budget, n_cand, note=None):
+    def _build(self, who, regions, cands, stores_, budget, n_cand, note=None, max_items=0):
         cpt, now = self.cfg["chars_per_token"], int(self.clock())
         limit = budget * cpt
         title_fn = lambda n: f"PACKET v1 | for={who} | regions={','.join(regions) or '-'} | stores={'+'.join(stores_)} | n={n}/{n_cand}"
         lines, items, counts = [], [], {}
         # reserve the title line and the longest possible footer lines up front, so the finished text can never exceed the budget
         used = len(title_fn(len(cands))) + 1 + len(f"# {n_cand} more not shown (budget)\n") + (len(f"# {note}\n") if note else 0)
+        stopped = "budget"
         for rank, r in enumerate(cands):
+            if max_items and len(items) >= max_items:
+                stopped = "limit"
+                break
             head = self._header(r, now)
             body = ""
             if rank < self.cfg["top_bodies"] and r.get("body"):
@@ -185,7 +249,7 @@ class Dispenser:
         if note:
             text += f"# {note}\n"
         if len(items) < len(cands):
-            text += f"# {len(cands) - len(items)} more not shown (budget)\n"
+            text += f"# {len(cands) - len(items)} more not shown ({stopped})\n"
         tok = tokens_of(text, cpt)
         assert tok <= budget, f"packet {tok} tokens over budget {budget}"
         return Packet(text, tok, budget, items, regions, counts, n_cand, len(cands) - len(items), note)

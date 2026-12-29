@@ -22,7 +22,9 @@ FIXTURE = schema.FIXTURES / "roster.jsonl"
 
 def entry(**over):
     e = {"id": "agent:x", "ts": 1798502400, "regions": ["money"], "source": "t", "name": "x", "role": "an example", "lane": "Act",
-         "stores_read": ["gemstore"], "stores_deposit": ["giststore"], "status": "proposed"}
+         "stores_read": ["gemstore"], "stores_deposit": ["giststore"], "status": "proposed",
+         "classification": "llm", "stage": "SUGGEST", "cadence": "20/day", "state_inputs": ["gemstore"],
+         "perspective": "sees gemstore through the dispenser, region money only"}
     e.update(over)
     return e
 
@@ -61,13 +63,33 @@ class Fixture(unittest.TestCase):
         for e in entries:
             self.assertTrue(e["regions"] and (e["stores_read"] or e["stores_deposit"]), e["name"])
 
+    @unittest.skipUnless(os.environ.get("SWARMDB_DATA"), "SKIPPED: SWARMDB_DATA not set; the real (private) roster is not checked here")
+    def test_the_real_roster_carries_the_values_the_stages_spec_settles(self):
+        """The stages spec settles a cadence for four agents (the expected values are kept with the private roster), a stage for others, and that BUILD is deterministic."""
+        by = {e["name"]: e for e in R.load_roster(schema.data_dir() / "roster.jsonl")}
+        want = json.loads((schema.data_dir() / "roster.expected.json").read_text(encoding="utf-8"))["settled"]      # kept with the private roster
+        self.assertGreaterEqual(len(want), 5)
+        for name, fields in want.items():
+            for f, v in fields.items():
+                self.assertEqual(v, by[name][f], f"{name}.{f}")
+                self.assertIn(f, by[name]["meta"]["settled_by_spec"], f"{name}.{f} must be marked as settled by the spec")
+        self.assertEqual(16, len(by))
+        self.assertTrue(all(e["classification"] in ("llm", "deterministic") for e in by.values()))
+
+    def test_the_fixture_entries_are_classified_and_say_what_they_knew(self):
+        for e in schema.load_jsonl(FIXTURE):
+            self.assertIn(e["classification"], ("llm", "deterministic"), e["name"])
+            self.assertTrue(e["perspective"].strip() and e["cadence"], e["name"])
+            self.assertTrue(set(e["state_inputs"]) <= set(e["stores_read"]), e["name"])
+
 
 class Rejections(unittest.TestCase):
     def test_a_valid_entry_passes(self):
         self.assertEqual([], problems(entry()))
 
     def test_each_required_field_is_required(self):
-        for f in ("name", "role", "lane", "stores_read", "stores_deposit", "status", "regions", "id", "ts", "source"):
+        for f in ("name", "role", "lane", "stores_read", "stores_deposit", "status", "regions", "id", "ts", "source",
+                  "classification", "stage", "cadence", "state_inputs", "perspective"):
             e = entry()
             del e[f]
             self.assertTrue(any(f"missing required field {f!r}" in p for p in problems(e)), f)
@@ -138,6 +160,46 @@ class Permissions(unittest.TestCase):
         self.assertFalse(self.r.may_deposit("gone", "giststore", ["money"]))
         self.assertFalse(self.r.active("gone"))
         self.assertTrue(self.r.active("reader"))
+
+
+class Stages(unittest.TestCase):
+    """Stages/cycles component 7: classification, stage, cadence, state inputs, perspective; and the spec's own constraints."""
+
+    def test_build_must_be_deterministic(self):
+        self.assertEqual([], problems(entry(stage="BUILD", classification="deterministic", stores_deposit=["scriptstore"], cadence="on-demand")))
+        self.assertTrue(any("BUILD must be deterministic" in p for p in problems(entry(stage="BUILD", classification="llm"))))
+
+    def test_suggest_is_the_llm_stage(self):
+        self.assertTrue(any("SUGGEST is the LLM stage" in p for p in problems(entry(stage="SUGGEST", classification="deterministic"))))
+        self.assertEqual([], problems(entry(stage="SELECT", classification="deterministic", cadence="1/day")))
+
+    def test_a_suggest_agent_never_commits_to_the_gem_or_seal_stores(self):
+        for store in ("gemstore", "nmctstore"):
+            self.assertTrue(any("never commits" in p and store in p for p in problems(entry(stores_deposit=[store]))), store)
+        self.assertEqual([], problems(entry(stores_deposit=["giststore", "rememberwhen"])))
+        self.assertEqual([], problems(entry(stage="SELECT", cadence="1/day", stores_deposit=["gemstore"])))        # the selecting stage may
+
+    def test_a_state_input_must_be_a_store_the_agent_may_read(self):
+        self.assertTrue(any("not a store this agent may read" in p for p in problems(entry(state_inputs=["actionstore"]))))
+        self.assertEqual([], problems(entry(stores_read=["gemstore", "actionstore"], state_inputs=["actionstore"])))
+
+    def test_cadence_takes_the_forms_the_spec_uses_and_nothing_loose(self):
+        for good in ("on-demand", "continuous", "20/day", "1/day", "8 rounds/night"):
+            self.assertEqual([], problems(entry(cadence=good)), good)
+        for bad in ("", "often", "20 per day", "-1/day", "8 rounds", "1000/day", "8 rounds/night!"):
+            self.assertTrue(problems(entry(cadence=bad)), repr(bad))
+
+    def test_classification_and_stage_are_closed_sets(self):
+        for f, bad in (("classification", "hybrid"), ("classification", ""), ("stage", "suggest"), ("stage", "DEPLOY"), ("perspective", ""), ("perspective", "x" * 301)):
+            self.assertTrue(problems(entry(**{f: bad})), f"{f}={bad!r}")
+        for st in ("SUGGEST", "SELECT", "BUILD", "VERIFY", "CORRELATE", "FEED", "SUPPORT"):
+            cls = "deterministic" if st == "BUILD" else "llm"
+            self.assertEqual([], problems(entry(stage=st, classification=cls, stores_deposit=["giststore"])), st)
+
+    def test_knew_reports_the_inputs_and_regions_an_agent_could_see(self):
+        r = R.Roster([entry(name="v", regions=["money", "hive"], state_inputs=["gemstore"])])
+        self.assertEqual({"stores": ["gemstore"], "regions": ["money", "hive"], "perspective": "sees gemstore through the dispenser, region money only"}, r.knew("v"))
+        self.assertIsNone(r.knew("nobody"))
 
 
 if __name__ == "__main__":

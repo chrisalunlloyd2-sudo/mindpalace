@@ -32,6 +32,7 @@ def weight_at(w0, age_s, half_life_s):
 class RememberWhen:
     def __init__(self, conn, config=None, clock=time.time, log=None):
         self.conn, self.cfg, self.clock, self.log = conn, config or load_config(), clock, log
+        self.corr = None                       # set by the caller (dbwarden) so the prune/evict events join its chain
         self.token = stores.grant_write("rememberwhen")
         self._hl = {k: float(v["half_life_s"]) for k, v in self.cfg["classes"].items()}
         order = sorted(self._hl)
@@ -44,7 +45,7 @@ class RememberWhen:
 
     def _say(self, verb, ids, detail=None):
         if self.log and ids:
-            self.log.log("rememberwhen", verb, STORE, None, len(ids), True, detail or ",".join(map(str, ids[:5])))
+            self.log.log("rememberwhen", verb, STORE, None, len(ids), True, detail or ",".join(map(str, ids[:5])), self.corr)
 
     def add(self, record, cls=None):
         """Insert one entry (record envelope + class). Returns the ids that fell off to keep the cap (may include this one)."""

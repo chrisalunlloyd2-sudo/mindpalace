@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "note": "SPEC-UNREAD: the budget, recency half-life and body limits are picks; edit this file, not the code",
-  "token_budget": 800,
+  "note": "Budget and packet size picked from measurements (proof sizes, 2026-12-29): a header is about 69 characters (17 tokens); top-5 = 236-276 tokens, top-10 = 323-361, top-20 = 496-533 with bodies on the top 3; the old 800 budget showed 36-37 headers, which is not a skim. Pick: at most 20 headers (max_items) inside a 600 token budget (11% slack over the largest top-20 packet). Edit this file, not the code.",
+  "token_budget": 600,
   "chars_per_token": 4,
   "min_budget_tokens": 40,
   "top_bodies": 3,
@@ -9,6 +9,14 @@
   "recency_half_life_s": 604800,
   "default_weight": 0.5,
   "candidates_per_store": 100,
-  "stores_default": ["gemstore", "giststore"],
-  "max_context_regions": 3
+  "stores_default": [
+    "gemstore",
+    "giststore"
+  ],
+  "max_context_regions": 3,
+  "exclude_kinds": [
+    "region"
+  ],
+  "max_items": 20,
+  "trace_ids": 50
 }

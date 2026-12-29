@@ -43,6 +43,9 @@ class Base(unittest.TestCase):
         self.addCleanup(self._td.cleanup)
         lib.copy_stores(self._td.name, ["rememberwhen"])
         self.conn = stores.connect("rememberwhen", self._td.name)
+        # The decay math does not depend on durability (that is proved in test_swarmdb_stores: every store opens synchronous=FULL), and
+        # with FULL each of the hundreds of inserts here is a disk flush (about 60 ms on a loaded disk). Skip the flush for this connection.
+        self.conn.execute("PRAGMA synchronous=OFF")
         self.addCleanup(self.conn.close)
         self.clock = Clock()
         self.sink = actionlog.ListSink()

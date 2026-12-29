@@ -40,6 +40,10 @@ class Base(unittest.TestCase):
         lib.copy_stores(self._td.name)
         self.d = D.Dispenser(self._td.name, roster=ROSTER, config=self.cfg or D.load_config(), clock=lambda: NOW)
         self.addCleanup(self.d.close)
+        # What is tested here is routing, ranking, budgets and the log, not durability (proved in test_swarmdb_stores: every store opens
+        # synchronous=FULL). With FULL each seed row and each log row is a disk flush (about 60 ms loaded); skip it on these connections.
+        for name in self.d.spec["stores"]:
+            self.d._conn(name).execute("PRAGMA synchronous=OFF")
 
     def seed(self, store, rid, regions, weight=0.5, age_days=0, body=None, source="seed"):
         r = {"id": rid, "ts": NOW - age_days * DAY, "regions": list(regions), "source": source}
@@ -158,13 +162,14 @@ class BoundedPacket(Base):
 
     def test_the_default_budget_holds(self):
         pkt = self.d.dispense("agent-a", regions=["smoother"], from_stores=["gemstore"])
-        self.assertEqual(800, pkt.budget)
-        self.assertLessEqual(pkt.tokens, 800)
+        self.assertEqual(600, pkt.budget, "the measured pick: top-20 with three bodies is 496-533 tokens, so 600 leaves slack")
+        self.assertEqual(20, D.load_config()["max_items"])
+        self.assertLessEqual(pkt.tokens, 600)
         self.assertEqual(pkt.tokens, math.ceil(len(pkt.text) / 4.0), "the reported tokens are the real count")
-        self.assertLess(len(pkt), 60)
+        self.assertLessEqual(len(pkt), 20)
         self.assertEqual(60, pkt.candidates)
         self.assertEqual(60 - len(pkt), pkt.dropped)
-        self.assertIn("more not shown (budget)", pkt.text)
+        self.assertTrue("more not shown (budget)" in pkt.text or "more not shown (limit)" in pkt.text)
 
     def test_one_header_line_per_record_and_a_body_only_for_the_top_hits(self):
         pkt = self.d.dispense("agent-a", regions=["smoother"], from_stores=["gemstore"], budget=2000)
@@ -183,7 +188,7 @@ class BoundedPacket(Base):
             self.assertEqual(pkt.tokens, math.ceil(len(pkt.text) / 4.0))
 
     def test_a_bigger_budget_never_returns_fewer_records(self):
-        sizes = [len(self.d.dispense("agent-a", regions=["smoother"], from_stores=["gemstore"], budget=b)) for b in (100, 200, 400, 800, 1600, 5000)]
+        sizes = [len(self.d.dispense("agent-a", regions=["smoother"], from_stores=["gemstore"], budget=b, max_items=0)) for b in (100, 200, 400, 800, 1600, 5000)]       # max_items=0: no item limit, the budget alone
         self.assertEqual(sizes, sorted(sizes))
         self.assertEqual(60, sizes[-1])
 
@@ -314,6 +319,201 @@ class NoAgentWritesDirectly(unittest.TestCase):
             if p.name not in allowed and re.search(r"stores\.put\(|grant_write\(|\bput\(", src):
                 offenders.append(p.name)
         self.assertEqual([], offenders)
+
+
+class Correlation(Base):
+    """Spec: every dispense/deposit is an actionstore entry with a correlation id: who, regions, count, store, result."""
+
+    def rec(self, rid, **kw):
+        r = {"id": rid, "regions": ["hive"], "weight": 0.5, "body": "x"}
+        r.update(kw)
+        return r
+
+    def test_a_deposit_mints_a_chain_stamps_it_on_the_record_and_logs_it(self):
+        rec = self.d.deposit("agent-b", "giststore", self.rec("c1"))
+        self.assertTrue(rec["corr"])
+        row = [a for a in self.actions() if a["kind"] == "deposit"][0]
+        self.assertEqual(rec["corr"], row["corr"])
+        self.assertEqual(rec["corr"], stores.get(self.d._conn("giststore"), "c1")["corr"])
+        self.assertEqual(("agent-b", ["hive"], 1, "giststore", True), (row["source"], row["regions"], row["meta"]["count"], row["meta"]["store"], row["meta"]["ok"]))
+
+    def test_a_chain_given_by_the_caller_is_kept_across_the_calls_it_makes(self):
+        self.d.deposit("agent-b", "giststore", self.rec("c2"), corr="trace-7")
+        pkt = self.d.dispense("agent-a", regions=["hive"], corr="trace-7")
+        self.assertEqual("trace-7", pkt.corr)
+        kinds = {a["kind"] for a in self.actions() if a["corr"] == "trace-7"}
+        self.assertTrue({"deposit", "dispense"} <= kinds, kinds)       # a slow-holder event on a loaded disk may share the chain too: that is the point
+
+    def test_separate_calls_get_separate_chains(self):
+        a = self.d.deposit("agent-b", "giststore", self.rec("c3"))["corr"]
+        b = self.d.deposit("agent-b", "giststore", self.rec("c4"))["corr"]
+        self.assertNotEqual(a, b)
+        self.assertNotEqual(self.d.dispense("agent-a", regions=["hive"]).corr, self.d.dispense("agent-a", regions=["hive"]).corr)
+
+    def test_a_denial_and_a_failed_deposit_carry_the_chain_too(self):
+        with self.assertRaises(D.Denied):
+            self.d.deposit("agent-a", "giststore", self.rec("c5"), corr="deny-1")
+        self.d.deposit("agent-b", "giststore", self.rec("c6"))
+        with self.assertRaises(stores.DuplicateId):
+            self.d.deposit("agent-b", "giststore", self.rec("c6"), corr="dup-1")
+        got = {a["corr"]: (a["kind"], a["meta"]["ok"]) for a in self.actions() if a["corr"] in ("deny-1", "dup-1")}
+        self.assertEqual({"deny-1": ("deny-deposit", False), "dup-1": ("deposit", False)}, got)
+
+    def test_every_action_in_the_log_has_a_chain(self):
+        self.d.deposit("agent-b", "giststore", self.rec("c7"))
+        self.d.dispense("agent-a", regions=["hive"])
+        with self.assertRaises(D.Denied):
+            self.d.dispense("blind", regions=["hive"])
+        self.assertTrue(all(a["corr"] for a in self.actions()))
+
+    def test_the_dispense_row_names_what_the_agent_was_shown(self):
+        for i in range(4):
+            self.seed("giststore", f"v{i}", ["hive"], 0.5 + i / 10.0)
+        pkt = self.d.dispense("agent-a", regions=["hive"])
+        row = [a for a in self.actions() if a["kind"] == "dispense"][0]
+        self.assertEqual(pkt.ids(), row["meta"]["ids"])
+        self.assertEqual(pkt.corr, row["corr"])
+
+
+class Perspective(Base):
+    """Stages spec: a vote traces to what the voter knew, so an agent is dispensed only the regions it is cleared for."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed("gemstore", "s1", ["smoother"], 0.9, body="smoother gem")
+        self.seed("gemstore", "m1", ["money"], 0.9, body="money gem")
+
+    def test_an_explicit_request_for_a_region_outside_the_perspective_is_denied_and_logged(self):
+        with self.assertRaises(D.Denied):
+            self.d.dispense("agent-a", regions=["smoother", "money"], from_stores=["gemstore"])
+        row = [a for a in self.actions() if a["kind"] == "deny-dispense"][0]
+        self.assertEqual((["money"], False), (row["regions"], row["meta"]["ok"]))
+        self.assertIn("perspective", row["meta"]["detail"])
+
+    def test_regions_read_from_a_context_are_narrowed_to_the_perspective(self):
+        pkt = self.d.dispense("agent-a", context="smoother filter and the money report", from_stores=["gemstore"])
+        self.assertEqual(["smoother"], pkt.regions)
+        self.assertEqual(["s1"], pkt.ids())
+
+    def test_a_context_wholly_outside_the_perspective_gives_the_empty_packet(self):
+        pkt = self.d.dispense("agent-a", context="the money report", from_stores=["gemstore"])
+        self.assertEqual(([], []), (pkt.regions, pkt.ids()))
+        self.assertIn("no region matched", pkt.note)
+
+    def test_an_agent_cleared_for_a_region_is_served_it(self):
+        pkt = self.d.dispense("agent-b", regions=["money"], from_stores=["giststore", "gemstore"] if False else ["giststore"])
+        self.assertEqual(["money"], pkt.regions)
+
+
+class ItemLimit(Base):
+    def test_the_default_config_limits_a_packet_to_twenty_headers_whatever_the_budget(self):
+        for i in range(40):
+            self.seed("giststore", f"lim{i:02d}", ["hive"], 0.5, body=None)
+        pkt = self.d.dispense("agent-a", regions=["hive"], from_stores=["giststore"], budget=20000)
+        self.assertEqual((20, 40), (len(pkt), pkt.candidates))
+        self.assertIn("20 more not shown (limit)", pkt.text)
+
+    """#518: a packet can be capped at N records so the headers stay skimmable however big the budget is."""
+
+    def setUp(self):
+        super().setUp()
+        for i in range(12):
+            self.seed("gemstore", f"k{i:02d}", ["smoother"], 0.5 + i / 40.0, body=f"smoother gem {i}")
+
+    def test_the_limit_stops_the_list_and_says_why(self):
+        pkt = self.d.dispense("agent-a", regions=["smoother"], from_stores=["gemstore"], budget=5000, max_items=5)
+        self.assertEqual(5, len(pkt))
+        self.assertIn("7 more not shown (limit)", pkt.text)
+        self.assertEqual(12, pkt.candidates)
+
+    def test_without_a_limit_the_budget_decides(self):
+        pkt = self.d.dispense("agent-a", regions=["smoother"], from_stores=["gemstore"], budget=5000)
+        self.assertEqual(12, len(pkt))
+        self.assertNotIn("more not shown", pkt.text)
+
+    def test_the_budget_still_wins_when_it_is_tighter_than_the_limit(self):
+        pkt = self.d.dispense("agent-a", regions=["smoother"], from_stores=["gemstore"], budget=60, max_items=10)
+        self.assertLess(len(pkt), 10)
+        self.assertLessEqual(pkt.tokens, 60)
+        self.assertIn("(budget)", pkt.text)
+
+    def test_the_configured_limit_applies_when_none_is_passed(self):
+        cfg = dict(D.load_config(), max_items=4)
+        d = D.Dispenser(self._td.name, roster=ROSTER, config=cfg, clock=lambda: NOW)
+        self.addCleanup(d.close)
+        self.assertEqual(4, len(d.dispense("agent-a", regions=["smoother"], from_stores=["gemstore"], budget=5000)))
+
+    def test_every_header_is_one_line_and_bodies_are_only_for_the_top_hits(self):
+        pkt = self.d.dispense("agent-a", regions=["smoother"], from_stores=["gemstore"], budget=5000, max_items=8)
+        lines = pkt.text.splitlines()
+        heads = [l for l in lines if l.startswith("[")]
+        bodies = [l for l in lines if l.startswith("    ")]
+        self.assertEqual(8, len(heads))
+        self.assertEqual(D.load_config()["top_bodies"], len(bodies))
+        self.assertTrue(all(re.match(r"^\[gemstore\] k\d\d \| \d{4}-\d\d-\d\d \| smoother \| w\d\.\d\d \| seed \| s\d\.\d{3}$", h) for h in heads), heads[:2])
+
+
+class Vocabulary(Base):
+    """Spec: regions are DATA in the gemstore; the dispenser puts them there and never serves them as gems."""
+
+    def setUp(self):
+        super().setUp()
+        codes = schema.load_vocabulary()[0]
+        self.d.roster = R.Roster([ent("dispenser", ["gemstore"], ["gemstore"], codes), ent("agent-a", ["gemstore"], [], ["smoother"])])
+
+    def test_the_vocabulary_is_seeded_once_as_gemstore_records(self):
+        codes = schema.load_vocabulary()[0]
+        self.assertEqual(codes, self.d.seed_vocabulary())
+        self.assertEqual([], self.d.seed_vocabulary(), "a second run adds nothing")
+        rows = stores.query(self.d._conn("gemstore"), kind="region", limit=100)
+        self.assertEqual(sorted(codes), sorted(r["regions"][0] for r in rows))
+        self.assertTrue(all(r["id"] == "region:" + r["regions"][0] and r["weight"] == 1.0 and r["source"] == "dispenser" for r in rows))
+        self.assertEqual(len(codes), len([a for a in self.actions() if a["kind"] == "deposit"]), "each one went through the door and was logged")
+
+    def test_region_records_are_never_dispensed_as_gems(self):
+        self.d.seed_vocabulary()
+        self.seed("gemstore", "real1", ["smoother"], 0.1, body="a real gem")
+        pkt = self.d.dispense("agent-a", regions=["smoother"], from_stores=["gemstore"])
+        self.assertEqual(["real1"], pkt.ids())
+        self.assertNotIn("region:smoother", pkt.text)
+
+
+class DepositMany(Base):
+    def batch(self, n, start=0):
+        return [{"id": f"b{start + i}", "regions": ["hive"], "weight": 0.5, "body": "x"} for i in range(n)]
+
+    def test_a_batch_goes_through_the_same_door_with_one_chain_and_one_log_row(self):
+        out = self.d.deposit_many("agent-b", "giststore", self.batch(25))
+        self.assertEqual(25, len(out))
+        self.assertEqual(1, len({r["corr"] for r in out}))
+        self.assertEqual(25, stores.count(self.d._conn("giststore")))
+        rows = [a for a in self.actions() if a["kind"] == "deposit"]
+        self.assertEqual(1, len(rows))
+        self.assertEqual((25, "giststore", True, out[0]["corr"], "agent-b", ["hive"]),
+                         (rows[0]["meta"]["count"], rows[0]["meta"]["store"], rows[0]["meta"]["ok"], rows[0]["corr"], rows[0]["source"], rows[0]["regions"]))
+        self.assertTrue(all(r["source"] == "agent-b" and r["ts"] == NOW for r in out))
+
+    def test_one_record_the_depositor_may_not_write_denies_the_whole_batch(self):
+        mixed = self.batch(3) + [{"id": "z", "regions": ["gates"], "weight": 0.5}]            # agent-b has no 'gates'
+        with self.assertRaises(D.Denied):
+            self.d.deposit_many("agent-b", "giststore", mixed)
+        self.assertEqual(0, stores.count(self.d._conn("giststore")))
+        self.assertEqual("deny-deposit", [a for a in self.actions()][-1]["kind"])
+
+    def test_a_spoofed_source_anywhere_in_the_batch_is_denied(self):
+        recs = self.batch(2)
+        recs[1]["source"] = "someone-else"
+        with self.assertRaises(D.Denied):
+            self.d.deposit_many("agent-b", "giststore", recs)
+        self.assertEqual(0, stores.count(self.d._conn("giststore")))
+
+    def test_a_failed_batch_is_logged_as_failed_and_leaves_nothing(self):
+        self.d.deposit("agent-b", "giststore", {"id": "b1", "regions": ["hive"], "weight": 0.5})
+        with self.assertRaises(stores.DuplicateId):
+            self.d.deposit_many("agent-b", "giststore", self.batch(4))                     # b1 exists
+        self.assertEqual(1, stores.count(self.d._conn("giststore")))
+        last = [a for a in self.actions() if a["kind"] == "deposit"][-1]
+        self.assertEqual((False, 0), (last["meta"]["ok"], last["meta"]["count"]))
 
 
 if __name__ == "__main__":
