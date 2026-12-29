@@ -2318,6 +2318,118 @@ public final class SimsHardening100 {
             } catch (Exception e) { return false; }
         }));
 
+
+        // ── BLOOM (#466, 6) — pure policy, no GL: pulse envelope, hall gate, reasons, single-writer, slow-frame abort, FBO failure ──
+        cs.add(new Case("bloom.pulseEnvelopeShape", () -> {
+            double e = 1e-4;
+            bloomReq(com.mindpalace.render.BloomPolicy.pulseFloor(-1.0) == 0f, "f(-1) must be 0, got " + com.mindpalace.render.BloomPolicy.pulseFloor(-1.0));
+            bloomReq(com.mindpalace.render.BloomPolicy.pulseFloor(0.0) == 0f, "f(0) must be 0, got " + com.mindpalace.render.BloomPolicy.pulseFloor(0.0));
+            bloomReq(Math.abs(com.mindpalace.render.BloomPolicy.pulseFloor(0.75) - 0.5f) < e, "f(0.75) must be 0.5 (linear ramp), got " + com.mindpalace.render.BloomPolicy.pulseFloor(0.75));
+            bloomReq(com.mindpalace.render.BloomPolicy.pulseFloor(1.5) == 1.0f, "f(1.5) must be 1.0, got " + com.mindpalace.render.BloomPolicy.pulseFloor(1.5));
+            bloomReq(com.mindpalace.render.BloomPolicy.pulseFloor(6.0) == 1.0f, "f(6.0) must still hold 1.0 (hold is 5 s), got " + com.mindpalace.render.BloomPolicy.pulseFloor(6.0));
+            bloomReq(com.mindpalace.render.BloomPolicy.pulseFloor(6.5) == 1.0f, "f(6.5) must be 1.0, got " + com.mindpalace.render.BloomPolicy.pulseFloor(6.5));
+            bloomReq(Math.abs(com.mindpalace.render.BloomPolicy.pulseFloor(8.25) - 0.5f) < e, "f(8.25) must be 0.5 (cosine midpoint), got " + com.mindpalace.render.BloomPolicy.pulseFloor(8.25));
+            bloomReq(com.mindpalace.render.BloomPolicy.pulseFloor(10.0) == 0f, "f(10) must be 0, got " + com.mindpalace.render.BloomPolicy.pulseFloor(10.0));
+            bloomReq(com.mindpalace.render.BloomPolicy.pulseFloor(11.0) == 0f, "f(11) must be 0, got " + com.mindpalace.render.BloomPolicy.pulseFloor(11.0));
+            float prev = 0f; boolean peaked = false;
+            for (double t = 0.0; t <= 10.0; t += 0.05) {
+                float f = com.mindpalace.render.BloomPolicy.pulseFloor(t);
+                bloomReq(f <= 1.0f && f >= 0f, "f(" + t + ") out of [0,1]: " + f);
+                if (!peaked) { bloomReq(f + 1e-6f >= prev, "must rise monotonically up to the peak, fell at t=" + t); if (f >= 1.0f) peaked = true; }
+                else { bloomReq(f <= prev + 1e-6f, "must fall monotonically after the peak, rose at t=" + t); }
+                prev = f;
+            }
+            return true;
+        }));
+
+        cs.add(new Case("bloom.hallFloorHolds", () -> {
+            float on = com.mindpalace.render.BloomPolicy.hallIntensity(true, false, 1f, 0f);
+            float deg = com.mindpalace.render.BloomPolicy.hallIntensity(true, true, 1f, 0f);
+            bloomReq(Math.abs(on - 0.55f) < 1e-6f, "hall, bloom on, not degraded must be 0.55, got " + on);
+            bloomReq(Math.abs(deg - 0.55f) < 1e-6f, "hall, energy degraded must still be 0.55 (the clamp lands on the hall preset), got " + deg);
+            bloomReq(com.mindpalace.render.BloomPolicy.meetsHallGate(on) && com.mindpalace.render.BloomPolicy.meetsHallGate(deg), "0.55 must meet the 0.4 hall gate");
+            bloomReq(!com.mindpalace.render.BloomPolicy.meetsHallGate(0.39f), "0.39 must fail the gate");
+            bloomReq(com.mindpalace.render.BloomPolicy.meetsHallGate(0.40f), "0.40 must pass the gate (exact limit)");
+            bloomReq(com.mindpalace.render.BloomPolicy.meetsHallGate(0.41f), "0.41 must pass the gate");
+            float off = com.mindpalace.render.BloomPolicy.hallIntensity(false, false, 1f, 0f);
+            bloomReq(off == 0f && !com.mindpalace.render.BloomPolicy.meetsHallGate(off), "bloom disabled must read 0 and fail the gate, got " + off);
+            float half = com.mindpalace.render.BloomPolicy.hallIntensity(true, false, 0.5f, 0f);
+            bloomReq(Math.abs(half - 0.275f) < 1e-6f && !com.mindpalace.render.BloomPolicy.meetsHallGate(half), "slider at 0.5 must read 0.275 and fail the gate, got " + half);
+            return true;
+        }));
+
+        cs.add(new Case("bloom.reasonsNamed", () -> {
+            String none = com.mindpalace.render.BloomPolicy.reasons(0.55f, false, 1f, 0f, true, false);
+            bloomReq("none".equals(none), "nothing below target must say none, got '" + none + "'");
+            String hallDeg = com.mindpalace.render.BloomPolicy.reasons(0.55f, true, 1f, 0f, true, false);
+            bloomReq("none".equals(hallDeg), "degraded in the hall is not below its target: none, got '" + hallDeg + "'");
+            String slider = com.mindpalace.render.BloomPolicy.reasons(0.95f, false, 0.5f, 0f, true, false);
+            bloomReq("USER_SCALE".equals(slider), "slider 0.5 on 0.95 must say USER_SCALE, got '" + slider + "'");
+            String near = com.mindpalace.render.BloomPolicy.reasons(1.0f, false, 0.96f, 0f, true, false);
+            bloomReq("none".equals(near), "0.04 below target is inside the 0.05 margin: none, got '" + near + "'");
+            String far = com.mindpalace.render.BloomPolicy.reasons(1.0f, false, 0.94f, 0f, true, false);
+            bloomReq("USER_SCALE".equals(far), "0.06 below target is outside the margin: USER_SCALE, got '" + far + "'");
+            String flare = com.mindpalace.render.BloomPolicy.reasons(0.95f, false, 1f, -1f, true, false);
+            bloomReq("FLARE".equals(flare), "ice flare -1 on 0.95 must say FLARE, got '" + flare + "'");
+            String energy = com.mindpalace.render.BloomPolicy.reasons(0.95f, true, 1f, 0f, true, false);
+            bloomReq("ENERGY".equals(energy), "degraded on the 0.95 courtyard must say ENERGY, got '" + energy + "'");
+            String both = com.mindpalace.render.BloomPolicy.reasons(0.95f, true, 0.5f, 0f, true, false);
+            bloomReq("ENERGY,USER_SCALE".equals(both), "degraded + slider must list ENERGY,USER_SCALE in that order, got '" + both + "'");
+            bloomReq("OFF".equals(com.mindpalace.render.BloomPolicy.reasons(0.55f, false, 1f, 0f, false, false)), "disabled must say OFF");
+            bloomReq("FBO_FAILED".equals(com.mindpalace.render.BloomPolicy.reasons(0.55f, false, 1f, 0f, false, true)), "failed framebuffer must say FBO_FAILED (and outrank OFF)");
+            return true;
+        }));
+
+        cs.add(new Case("bloom.f9CancelsPulse", () -> {
+            com.mindpalace.render.BloomPolicy.Pulse p = new com.mindpalace.render.BloomPolicy.Pulse();
+            bloomReq(p.begin(false, 0.6f, 1) && p.isActive(), "a pulse must begin when showcase is off");
+            bloomReq(!p.begin(false, 0.6f, 1), "a second begin while active must be refused");
+            p.advance(2.0, 16.0);
+            bloomReq(p.floor() > 0.9f, "2 s in, the floor must be near the peak, got " + p.floor());
+            p.cancelByShowcase();
+            bloomReq(!p.isActive() && p.floor() == 0f, "after F9 the pulse must be inactive with floor 0");
+            bloomReq(!p.mustRestore(), "after F9 the pulse owns nothing: it must restore nothing");
+            bloomReq(!new com.mindpalace.render.BloomPolicy.Pulse().begin(true, 0.5f, 2), "no pulse may begin while showcase is on");
+            com.mindpalace.render.BloomPolicy.Pulse q = new com.mindpalace.render.BloomPolicy.Pulse();
+            q.begin(false, 0.6f, 1);
+            com.mindpalace.render.BloomPolicy.Pulse.End end = q.advance(10.0, 16.0);
+            bloomReq(end == com.mindpalace.render.BloomPolicy.Pulse.End.DONE && !q.isActive(), "10 s must end the pulse as DONE, got " + end);
+            bloomReq(q.mustRestore() && q.restoreThreshold() == 0.6f && q.restorePasses() == 1, "a natural end must restore exactly the threshold 0.6 and passes 1 it saw");
+            return true;
+        }));
+
+        cs.add(new Case("bloom.slowFramesAbortPulse", () -> {
+            bloomReq(!com.mindpalace.render.BloomPolicy.pulseAborted(33.0), "33.0 ms average must continue the pulse (the limit is above 33.0)");
+            bloomReq(com.mindpalace.render.BloomPolicy.pulseAborted(33.1), "33.1 ms average must abort the pulse");
+            bloomReq(com.mindpalace.render.BloomPolicy.PULSE_ABORT_MS == com.mindpalace.render.PerfGuard.DEFAULT_THRESHOLD_MS, "the abort line must be PerfGuard's 33 ms line, one source of truth");
+            com.mindpalace.render.BloomPolicy.Pulse p = new com.mindpalace.render.BloomPolicy.Pulse();
+            p.begin(false, 0.6f, 1);
+            com.mindpalace.render.BloomPolicy.Pulse.End e1 = p.advance(0.5, 33.0);
+            bloomReq(e1 == com.mindpalace.render.BloomPolicy.Pulse.End.NONE && p.isActive(), "33.0 ms must not end the pulse, got " + e1);
+            com.mindpalace.render.BloomPolicy.Pulse.End e2 = p.advance(0.1, 33.1);
+            bloomReq(e2 == com.mindpalace.render.BloomPolicy.Pulse.End.ABORTED_SLOW && !p.isActive(), "33.1 ms must abort as ABORTED_SLOW, got " + e2);
+            bloomReq(p.mustRestore() && p.restoreThreshold() == 0.6f && p.restorePasses() == 1, "an abort must restore the threshold and passes it saw");
+            return true;
+        }));
+
+        cs.add(new Case("bloom.failedFboLeavesBloomOff", () -> {
+            com.mindpalace.render.BloomPolicy.Init bad;
+            try {
+                bad = com.mindpalace.render.BloomPolicy.guardedInit(() -> { throw new RuntimeException("Bloom FBO incomplete: 0x8cdd"); });
+            } catch (Exception e) { throw new IllegalStateException("guardedInit let the exception out: " + e); }
+            bloomReq(!bad.enabled, "a failing framebuffer build must leave bloom disabled");
+            bloomReq(bad.why.startsWith("FBO_FAILED") && bad.why.contains("0x8cdd"), "the reason must name FBO_FAILED and the GL status, got '" + bad.why + "'");
+            com.mindpalace.render.BloomPolicy.Init good;
+            try {
+                good = com.mindpalace.render.BloomPolicy.guardedInit(() -> Boolean.TRUE);
+            } catch (Exception e) { throw new IllegalStateException("guardedInit threw on success: " + e); }
+            bloomReq(good.enabled && "none".equals(good.why), "a good build must leave bloom enabled with why none, got " + good.enabled + " '" + good.why + "'");
+            return true;
+        }));
+
         return cs;
     }
+
+    /** #466 bloom cases: throw with the reason so the runner prints it ("threw IllegalStateException (...)"). */
+    private static void bloomReq(boolean ok, String why) { if (!ok) throw new IllegalStateException(why); }
 }
