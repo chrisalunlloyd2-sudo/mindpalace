@@ -228,6 +228,29 @@ def count_todos(local_dir):
 
 
 
+class ShrinkStop(Exception):
+    """The new sweep lists more than 10% fewer private repos than the file on disk (#472 step C). latest.json is kept."""
+
+
+def private_count(items):
+    """How many sweep items are private. Anything that is not a dict, or has no private flag, does not count."""
+    return sum(1 for x in items if isinstance(x, dict) and x.get("private"))
+
+
+def shrink_stops(old_private, new_private):
+    """True when the private count fell by MORE than 10% (a drop of exactly 10% passes). No old private repos = no baseline.
+    A GH_TOKEN in the environment outranks the owner's login, and a limited token sees fewer repos: the private-name list would
+    shrink silently, and the public-channel guard would stop knowing names it used to know."""
+    return old_private > 0 and (old_private - new_private) * 10 > old_private
+
+
+def write_atomic(path, text):
+    """Write to <name>.tmp, then rename over the target: a crash leaves the old file whole, never half a file."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def sweep(token, out_dir=None):
 
     """Run the sweep; write dated + latest JSON. Returns the record list."""
@@ -308,14 +331,19 @@ def sweep(token, out_dir=None):
 
     }
 
-    (dest / ("sweep_%s.json" % date.today().isoformat())).write_text(
-
-        json.dumps(payload, indent=1), encoding="utf-8")
-
-    (dest / "latest.json").write_text(
-
-        json.dumps(payload, indent=1), encoding="utf-8")
-
+    text = json.dumps(payload, indent=1)
+    latest = dest / "latest.json"
+    try:
+        old_private = private_count(json.loads(latest.read_text(encoding="utf-8")).get("items", []))
+    except (OSError, ValueError, AttributeError):
+        old_private = 0     # no file, or one that cannot be read: there is nothing trustworthy to protect
+    new_private = private_count(records)
+    if shrink_stops(old_private, new_private):
+        write_atomic(dest / ("rejected_sweep_%s.json" % date.today().isoformat()), text)
+        raise ShrinkStop("private repos fell from %d to %d (more than 10%%); latest.json kept; the new list is in rejected_sweep_%s.json"
+                         % (old_private, new_private, date.today().isoformat()))
+    write_atomic(dest / ("sweep_%s.json" % date.today().isoformat()), text)
+    write_atomic(latest, text)
     return records
 
 
@@ -339,7 +367,11 @@ def main():
 
         out_dir = sys.argv[sys.argv.index("--out") + 1]
 
-    recs = sweep(tok, out_dir)
+    try:
+        recs = sweep(tok, out_dir)
+    except ShrinkStop as e:
+        print("repo sweep STOPPED: %s" % e)
+        return 2
 
     stale = [r for r in recs if r["stale_year"] or r["push_days"] >= 30]
 

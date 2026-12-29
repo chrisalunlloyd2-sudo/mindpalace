@@ -2318,6 +2318,40 @@ public final class SimsHardening100 {
             } catch (Exception e) { return false; }
         }));
 
+
+        // ── GUARD (#472 step C) — the five rules for trusting the private-name list; the same 10 rows as 472_names_source_check.py ──
+        cs.add(new Case("guard.untrustedListRefusesEverything", () -> {
+            java.time.LocalDate today = java.time.LocalDate.of(2026, 12, 29);
+            String two = "[{\"repo\":\"Ghost-Private\",\"private\":true},{\"repo\":\"open\",\"private\":false}]";
+            java.util.Set<String> t0 = com.mindpalace.github.RepoSweepData.privateNames(sweepBody(today, 0, 2, two), today);
+            guardReq(t0 != null && t0.equals(java.util.Set.of("ghost-private")), "today's list must be learned, lower-cased, private names only; got " + t0);
+            guardReq(com.mindpalace.github.RepoSweepData.privateNames(sweepBody(today, 1, 2, two), today) != null, "yesterday's list must be learned");
+            guardReq(com.mindpalace.github.RepoSweepData.privateNames(sweepBody(today, 2, 2, two), today) == null, "a list 2 days old must NOT be trusted");
+            guardReq(com.mindpalace.github.RepoSweepData.privateNames(sweepBody(today, -1, 2, two), today) == null, "a list dated tomorrow must NOT be trusted");
+            guardReq(com.mindpalace.github.RepoSweepData.privateNames(sweepBody(today, 0, 2, two).substring(0, 40), today) == null, "a file cut off halfway must NOT be trusted");
+            guardReq(com.mindpalace.github.RepoSweepData.privateNames(sweepBody(today, 0, 3, two), today) == null, "a repos count that does not match the entries must NOT be trusted");
+            String noFlag = "[{\"repo\":\"a\",\"private\":true},{\"repo\":\"b\"}]";
+            guardReq(com.mindpalace.github.RepoSweepData.privateNames(sweepBody(today, 0, 2, noFlag), today) == null, "an entry with no private flag must NOT be trusted");
+            String nonePrivate = "[{\"repo\":\"a\",\"private\":false},{\"repo\":\"b\",\"private\":false}]";
+            guardReq(com.mindpalace.github.RepoSweepData.privateNames(sweepBody(today, 0, 2, nonePrivate), today) == null, "a list with no private repo (a limited token) must NOT be trusted");
+            guardReq(com.mindpalace.github.RepoSweepData.privateNames(sweepBody(today, 0, 0, "[]"), today) == null, "an empty list must NOT be trusted");
+            try {
+                java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("mp-hard-472");
+                guardReq(com.mindpalace.github.RepoSweepData.privateNames(dir, today) == null, "no latest.json must NOT be trusted");
+                java.nio.file.Files.writeString(dir.resolve("latest.json"), sweepBody(today, 0, 2, two));
+                java.util.Set<String> fromFile = com.mindpalace.github.RepoSweepData.privateNames(dir, today);
+                guardReq(fromFile != null && fromFile.contains("ghost-private"), "latest.json on disk must be read and learned; got " + fromFile);
+            } catch (java.io.IOException e) { throw new IllegalStateException("temp dir: " + e); }
+            return true;
+        }));
+
         return cs;
     }
+
+    /** #472: a latest.json body dated {@code ageDays} before {@code today}. */
+    private static String sweepBody(java.time.LocalDate today, int ageDays, int repos, String itemsJson) {
+        return "{\"generated\":\"" + today.minusDays(ageDays) + "\",\"repos\":" + repos + ",\"items\":" + itemsJson + "}";
+    }
+
+    private static void guardReq(boolean ok, String why) { if (!ok) throw new IllegalStateException(why); }
 }
