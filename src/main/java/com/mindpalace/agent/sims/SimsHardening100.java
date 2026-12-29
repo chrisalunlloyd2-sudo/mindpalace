@@ -2412,6 +2412,27 @@ public final class SimsHardening100 {
             return true;
         }));
 
+        // C1b (found 12-29 re-verifying against main 026b1c4): the ESC-menu slider (GameEngine :2244) also writes the threshold,
+        // so a pulse that restored its recorded value unconditionally would undo the player's own setting.
+        cs.add(new Case("bloom.userEditDuringPulseSurvives", () -> {
+            com.mindpalace.render.BloomPolicy.Pulse p = new com.mindpalace.render.BloomPolicy.Pulse();
+            p.begin(false, 0.6f, 1);
+            float wrote = p.threshold(); int wrotePasses = p.passes();
+            p.advance(10.0, 16.0);
+            bloomReq(p.mustRestore(), "the pulse ran to its end, so it must want to restore");
+            bloomReq(p.thresholdToRestore(wrote) == 0.6f, "nobody touched the threshold: the recorded 0.6 must come back, got " + p.thresholdToRestore(wrote));
+            bloomReq(p.passesToRestore(wrotePasses) == 1, "nobody touched the passes: the recorded 1 must come back, got " + p.passesToRestore(wrotePasses));
+            bloomReq(p.thresholdToRestore(0.7f) == 0.7f, "the player moved the slider to 0.7 during the pulse: 0.7 must stay, got " + p.thresholdToRestore(0.7f));
+            bloomReq(p.thresholdToRestore(wrote + 0.00004f) == 0.6f, "a float wobble of 0.00004 is not an edit: 0.6 must come back, got " + p.thresholdToRestore(wrote + 0.00004f));
+            bloomReq(p.passesToRestore(3) == 3, "someone set 3 passes during the pulse: 3 must stay, got " + p.passesToRestore(3));
+            com.mindpalace.render.BloomPolicy.Pulse q = new com.mindpalace.render.BloomPolicy.Pulse();
+            q.begin(false, 0.55f, 1);
+            com.mindpalace.render.BloomPolicy.Pulse.End end = q.advance(1.0, 40.0);
+            bloomReq(end == com.mindpalace.render.BloomPolicy.Pulse.End.ABORTED_SLOW, "40 ms frames must abort, got " + end);
+            bloomReq(q.thresholdToRestore(0.8f) == 0.8f, "after a slow abort the player's 0.8 must also stay, got " + q.thresholdToRestore(0.8f));
+            bloomReq(q.thresholdToRestore(q.threshold()) == 0.55f, "after a slow abort an untouched threshold goes back to 0.55, got " + q.thresholdToRestore(q.threshold()));
+            return true;
+        }));
         cs.add(new Case("bloom.failedFboLeavesBloomOff", () -> {
             com.mindpalace.render.BloomPolicy.Init bad;
             try {
