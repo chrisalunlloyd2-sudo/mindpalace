@@ -78,6 +78,17 @@ class Real(unittest.TestCase):
             self.assertEqual("down", res["scriptstore"]["state"])
             self.assertIn("missing", res["scriptstore"]["reason"])
 
+    def test_a_store_that_is_not_a_database_is_down_not_a_crash(self):
+        with tempfile.TemporaryDirectory() as td:
+            lib.copy_stores(td)
+            for x in ("", "-wal", "-shm"):
+                (Path(td) / f"gemstore.sqlite{x}").unlink(missing_ok=True)
+            (Path(td) / "gemstore.sqlite").write_bytes(b"this is not a database" * 400)
+            res = {r["store"]: r for r in P.probe_all(td, CFG)}
+            self.assertEqual("down", res["gemstore"]["state"])
+            self.assertIn("cannot open", res["gemstore"]["reason"])
+            self.assertEqual("ok", res["giststore"]["state"])
+
     def test_the_probe_writes_nothing(self):
         with tempfile.TemporaryDirectory() as td:
             lib.copy_stores(td, ["gemstore"])

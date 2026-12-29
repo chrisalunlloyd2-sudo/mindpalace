@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import swarmdb_testlib as lib  # noqa: E402
-from swarmdb import actionlog, dbwarden as W, guard, stores  # noqa: E402
+from swarmdb import actionlog, dbwarden as W, dispenser as D, guard, registry as G, rememberwhen as RW, stores  # noqa: E402
 
 T0 = 1798502400
 
@@ -71,8 +71,8 @@ class Base(unittest.TestCase):
     def fill(self, n, start=None):
         start = self.N if start is None else start
         base = stores.count(self.conn)
-        for i in range(n):
-            stores.put(self.conn, "gemstore", {"id": f"g{base + i}", "ts": T0 + base + i, "regions": ["smoother"], "source": "t", "weight": 0.5}, self.tok)
+        stores.put_chunks(self.conn, "gemstore", [{"id": f"g{base + i}", "ts": T0 + base + i, "regions": ["smoother"], "source": "t", "weight": 0.5}
+                                                  for i in range(n)], self.tok)         # synchronous=FULL: one commit per 200, not one per row
 
     def corrupt(self, path, offset=4096 * 2, n=2048):
         self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -300,6 +300,29 @@ class LockAudit(Base):
         self.assertFalse(any(x.get("holder") == "slowpoke" for x in self.w.lock_audit()), "outside the window it is not reported")
 
 
+class UnreadableStores(Base):
+    """Spec: an unreadable store is DOWN, and down is reported, never raised."""
+
+    def garbage(self, store):
+        self.conn.close()
+        for x in ("", "-wal", "-shm"):
+            (self.base / f"{store}.sqlite{x}").unlink(missing_ok=True)
+        (self.base / f"{store}.sqlite").write_bytes(b"this is not a database" * 400)
+
+    def test_the_lock_audit_reports_it_as_a_finding_and_does_not_raise(self):
+        self.garbage("nmctstore")
+        f = self.w.lock_audit()
+        self.assertEqual(["nmctstore"], [x["store"] for x in f])
+        self.assertIn("cannot read", f[0]["problem"])
+
+    def test_connect_leaves_no_handle_behind_on_an_unreadable_file(self):
+        self.garbage("nmctstore")
+        with self.assertRaises(sqlite3.DatabaseError):
+            stores.connect("nmctstore", self.base, create=False)
+        (self.base / "nmctstore.sqlite").unlink()                       # Windows refuses this while a handle is open
+        self.assertFalse((self.base / "nmctstore.sqlite").exists())
+
+
 class Checkpoints(Base):
     def test_passive_needs_no_window(self):
         r = self.w.checkpoint("gemstore")
@@ -464,6 +487,338 @@ class NeverDeletes(unittest.TestCase):
         code = "\n".join(l for l in src.splitlines() if not l.strip().startswith("#"))
         for bad in (r"os\.remove", r"os\.unlink", r"\.unlink\(", r"shutil\.rmtree", r"os\.rmdir", r"\bDROP\s+TABLE", r"\bDELETE\s+FROM", r"\bVACUUM\b"):
             self.assertIsNone(re.search(bad, code), bad)
+
+
+PROBE = {"samples": 3, "slow_read_p95_ms": 4000.0, "slow_slot_ms": 4000.0, "down_ms": 5000.0}      # generous: a loaded disk must not look slow here
+
+
+def reg(version=1):
+    code = stores.infra_regions()[0]
+    return [{"id": f"store:{n}", "ts": T0, "regions": [code], "source": "t", "store": n, "path": f"{n}.sqlite", "schema_version": version, "tailnet": None}
+            for n in lib.NAMES]
+
+
+class Chains(Base):
+    """Spec: every action carries a correlation id. One public call is one chain; a nested call joins its caller's."""
+
+    def test_every_event_has_a_chain(self):
+        self.w.integrity("gemstore")
+        self.w.size_audit()
+        self.assertTrue(self.sink.records)
+        self.assertTrue(all(r["corr"] for r in self.sink.records))
+
+    def test_separate_calls_are_separate_chains(self):
+        self.w.integrity("gemstore")
+        self.w.integrity("giststore")
+        a, b = (r["corr"] for r in self.sink.records)
+        self.assertNotEqual(a, b)
+
+    def test_heal_is_one_chain_from_the_first_check_to_the_last(self):
+        m = self.w.snapshot("gemstore")
+        self.corrupt(self.base / "gemstore.sqlite")
+        start = len(self.sink.records)
+        rep = self.w.heal("gemstore")
+        self.assertTrue(rep["healed"])
+        mine = self.sink.records[start:]
+        self.assertEqual(1, len({r["corr"] for r in mine}), "integrity, quarantine, verify, restore, integrity and heal share one chain")
+        self.assertTrue({"integrity", "quarantine", "restore", "heal", "verify"} <= {r["kind"] for r in mine}, {r["kind"] for r in mine})
+        self.assertNotEqual(m["file"], "")
+
+    def test_a_maintenance_window_is_announced_inside_the_chain_of_the_call_that_opened_it(self):
+        start = len(self.sink.records)
+        self.w.checkpoint("gemstore", "TRUNCATE")
+        mine = self.sink.records[start:]
+        self.assertGreaterEqual(len(mine), 2, "the window announcement and the checkpoint")
+        self.assertEqual(1, len({r["corr"] for r in mine}))
+
+
+class SizeCaps(Base):
+    def capped(self, cap):
+        spec = json.loads(json.dumps(stores.load_spec()))
+        for st in spec["stores"].values():
+            st["max_bytes"] = cap
+        self.w.spec = spec
+
+    def test_the_default_caps_leave_a_small_store_ok_and_cover_all_six(self):
+        out = self.w.size_audit()
+        self.assertEqual(sorted(lib.NAMES), sorted(r["store"] for r in out))
+        self.assertTrue(all(r["state"] == "ok" and 0 < r["bytes"] < r["max_bytes"] for r in out))
+
+    def test_warn_then_over_as_the_file_approaches_and_passes_the_cap(self):
+        size = (self.base / "gemstore.sqlite").stat().st_size + sum((self.base / f"gemstore.sqlite{x}").stat().st_size for x in ("-wal", "-shm") if (self.base / f"gemstore.sqlite{x}").exists())
+        self.capped(int(size / 0.9))                                 # 90 % of the cap: past the 80 % warning, short of the cap
+        by = {r["store"]: r for r in self.w.size_audit()}
+        self.assertEqual("warn", by["gemstore"]["state"])
+        self.capped(size)                                            # exactly at the cap counts as over
+        self.assertEqual("over", {r["store"]: r for r in self.w.size_audit()}["gemstore"]["state"])
+        self.capped(size * 10)
+        self.assertEqual("ok", {r["store"]: r for r in self.w.size_audit()}["gemstore"]["state"])
+
+    def test_the_audit_counts_the_wal_and_deletes_nothing(self):
+        before = sorted(p.name for p in self.base.iterdir())
+        self.capped(1)
+        out = self.w.size_audit()
+        self.assertTrue(all(r["state"] == "over" for r in out))
+        self.assertEqual(before, sorted(p.name for p in self.base.iterdir()), "nothing moved or deleted")
+        wal = self.base / "gemstore.sqlite-wal"
+        g = [r for r in out if r["store"] == "gemstore"][0]
+        self.assertEqual(wal.stat().st_size if wal.exists() else 0, g["wal_bytes"])
+        self.assertGreaterEqual(g["bytes"], (self.base / "gemstore.sqlite").stat().st_size + g["wal_bytes"])
+
+    def test_each_store_is_an_event_and_only_ok_is_true(self):
+        self.capped(1)
+        self.w.size_audit()
+        evs = [r for r in self.sink.records if r["kind"] == "size-audit"]
+        self.assertEqual(6, len(evs))
+        self.assertTrue(all(r["meta"]["ok"] is False and "over" in r["meta"]["detail"] for r in evs))
+
+
+class SchemaVersions(Base):
+    def test_healthy_stores_agree_with_the_code_and_the_registry(self):
+        self.assertEqual([], self.w.schema_audit())
+        self.assertEqual([], self.w.schema_audit(reg()))
+
+    def test_a_store_on_another_version_is_a_finding(self):
+        self.conn.close()
+        c = sqlite3.connect(str(self.base / "giststore.sqlite"))
+        c.execute("PRAGMA user_version=7")
+        c.close()
+        f = self.w.schema_audit()
+        self.assertEqual(["giststore"], sorted({x["store"] for x in f}))
+        self.assertTrue(any("user_version 7" in x["problem"] for x in f))
+
+    def test_store_meta_and_user_version_must_agree(self):
+        self.conn.close()
+        c = sqlite3.connect(str(self.base / "nmctstore.sqlite"))
+        c.execute("UPDATE store_meta SET value='9' WHERE key='schema_version'")
+        c.commit()
+        c.close()
+        self.assertTrue(any("store_meta schema_version 9" in x["problem"] for x in self.w.schema_audit()))
+
+    def test_a_registry_that_expects_another_version_is_a_finding_for_every_store(self):
+        f = self.w.schema_audit(reg(version=2))
+        self.assertEqual(sorted(lib.NAMES), sorted(x["store"] for x in f if "registry" in x["problem"]))
+
+    def test_a_missing_or_unreadable_store_is_a_finding_not_an_exception(self):
+        self.conn.close()
+        (self.base / "scriptstore.sqlite").unlink()
+        (self.base / "nmctstore.sqlite").write_bytes(b"not a database" * 300)
+        for x in (".sqlite-wal", ".sqlite-shm"):
+            (self.base / ("nmctstore" + x)).unlink(missing_ok=True)
+        by = {x["store"]: x["problem"] for x in self.w.schema_audit()}
+        self.assertIn("missing", by["scriptstore"])
+        self.assertIn("cannot read", by["nmctstore"])
+
+    def test_the_audit_is_one_event_per_call(self):
+        self.w.schema_audit()
+        self.assertEqual(1, len([r for r in self.sink.records if r["kind"] == "schema-audit"]))
+
+
+class DrillAge(Base):
+    """A restore drill that is not repeated is an assumption again: report the age of the last PASS per store."""
+
+    def setUp(self):
+        super().setUp()
+        self.ac = stores.connect("actionstore", self.base)
+        self.addCleanup(self.ac.close)
+        self.real = W.DBWarden(self.base, self.snaps, self.park, self.quar, actionlog.ActionLog(actionlog.StoreSink(self.ac), ["smoother"], self.clock), self.clock)
+
+    def drill(self, store):
+        self.fill(1)
+        m = self.real.snapshot(store) if store == "gemstore" else None
+        if m is None:
+            raise unittest.SkipTest("only the gemstore is filled here")
+        return self.real.restore_drill(m["path"], self.scratch)
+
+    def test_a_store_never_drilled_is_reported_never(self):
+        by = {x["store"]: x for x in self.real.drill_audit()}
+        self.assertEqual({"never"}, {x["state"] for x in by.values()})
+        self.assertIsNone(by["gemstore"]["last_pass_ts"])
+
+    def test_a_passing_drill_makes_that_store_ok_until_it_is_older_than_the_limit(self):
+        self.assertTrue(self.drill("gemstore")["ok"])
+        by = {x["store"]: x for x in self.real.drill_audit(max_age_s=3600)}
+        self.assertEqual(("ok", 0), (by["gemstore"]["state"], by["gemstore"]["age_s"]))
+        self.assertEqual("never", by["giststore"]["state"])
+        self.clock.tick(3600)
+        self.assertEqual("ok", {x["store"]: x for x in self.real.drill_audit(max_age_s=3600)}["gemstore"]["state"], "exactly at the limit is still ok")
+        self.clock.tick(1)
+        by = {x["store"]: x for x in self.real.drill_audit(max_age_s=3600)}
+        self.assertEqual(("overdue", 3601), (by["gemstore"]["state"], by["gemstore"]["age_s"]))
+
+    def test_a_failed_drill_does_not_count(self):
+        m = self.real.snapshot("gemstore")
+        with open(m["path"], "r+b") as fh:
+            fh.seek(4096 * 2)
+            fh.write(b"\x00" * 64)
+        self.assertFalse(self.real.restore_drill(m["path"], self.scratch)["ok"])
+        self.assertEqual("never", {x["store"]: x for x in self.real.drill_audit()}["gemstore"]["state"])
+
+    def test_the_default_limit_comes_from_the_store_table_and_the_audit_is_one_event(self):
+        self.assertEqual(129600, stores.load_spec()["restore_drill"]["max_age_s"])
+        start = len(self.sink.records)
+        self.w.drill_audit()
+        self.assertEqual(["drill-audit"], [r["kind"] for r in self.sink.records[start:]])
+        self.assertFalse(self.sink.records[-1]["meta"]["ok"])
+
+    def test_a_missing_actionstore_reports_every_store_never_and_does_not_raise(self):
+        self.ac.close()
+        (self.base / "actionstore.sqlite").unlink()
+        for x in ("-wal", "-shm"):
+            (self.base / ("actionstore.sqlite" + x)).unlink(missing_ok=True)
+        self.assertEqual({"never"}, {x["state"] for x in self.w.drill_audit()})
+
+
+class PruneRememberwhen(Base):
+    HOUR = 3600
+
+    def setUp(self):
+        super().setUp()
+        self.rc = stores.connect("rememberwhen", self.base)
+        self.addCleanup(self.rc.close)
+        self.rw = RW.RememberWhen(self.rc, clock=self.clock)
+        for i in range(3):
+            self.rw.add({"id": f"e{i}", "ts": T0, "regions": ["smoother"], "source": "t", "weight": 0.8}, cls="ephemeral")
+        for i in range(2):
+            self.rw.add({"id": f"d{i}", "ts": T0, "regions": ["smoother"], "source": "t", "weight": 0.8}, cls="durable")
+
+    def test_the_floor_prune_runs_under_dbwarden_and_removes_only_what_decayed(self):
+        self.clock.tick(5 * self.HOUR)                 # ephemeral half-life 1 h: 0.8 * 0.5^5 = 0.025 < floor 0.05
+        res = self.w.prune_rememberwhen()
+        self.assertEqual((5, 3, 0, 2), (res["before"], res["pruned_below_floor"], res["evicted_for_cap"], res["after"]))
+        self.assertEqual(["d0", "d1"], sorted(i for i, _ in self.rw.top(n=10)))
+
+    def test_nothing_is_pruned_before_the_floor_and_the_events_say_so(self):
+        self.clock.tick(2 * self.HOUR)                 # 0.8 * 0.25 = 0.2: still above the floor
+        res = self.w.prune_rememberwhen()
+        self.assertEqual((5, 0, 0, 5), (res["before"], res["pruned_below_floor"], res["evicted_for_cap"], res["after"]))
+
+    def test_the_hard_cap_drops_the_lowest_weight_first(self):
+        self.clock.tick(2 * self.HOUR)
+        res = self.w.prune_rememberwhen(config=dict(RW.load_config(), cap_entries=3))
+        self.assertEqual((5, 0, 2, 3), (res["before"], res["pruned_below_floor"], res["evicted_for_cap"], res["after"]))
+        self.assertEqual(["d0", "d1"], [i for i in sorted(i for i, _ in self.rw.top(n=10)) if i.startswith("d")], "the durable ones stay")
+
+    def test_the_removals_are_logged_by_name_under_one_chain(self):
+        self.clock.tick(5 * self.HOUR)
+        start = len(self.sink.records)
+        self.w.prune_rememberwhen()
+        mine = self.sink.records[start:]
+        self.assertEqual(1, len({r["corr"] for r in mine}))
+        self.assertEqual({"dbwarden", "rememberwhen"}, {r["source"] for r in mine})
+        self.assertTrue(any(r["source"] == "rememberwhen" and r["kind"] == "prune" and r["meta"]["count"] == 3 for r in mine))
+
+
+class VocabularyAudit(Base):
+    def seeded(self):
+        d = D.Dispenser(self.base, clock=self.clock)
+        self.addCleanup(d.close)
+        return d.seed_vocabulary()
+
+    def test_an_unseeded_gemstore_is_missing_every_code(self):
+        res = self.w.vocabulary_audit()
+        self.assertFalse(res["ok"])
+        self.assertEqual(sorted(schema_codes()), res["missing_in_gemstore"])
+
+    def test_after_the_dispenser_seeds_it_the_file_and_the_gemstore_agree(self):
+        self.assertEqual(schema_codes(), self.seeded())
+        res = self.w.vocabulary_audit()
+        self.assertEqual((True, [], []), (res["ok"], res["missing_in_gemstore"], res["extra_in_gemstore"]))
+
+    def test_a_dropped_region_record_and_a_surplus_one_are_both_reported(self):
+        self.seeded()
+        self.conn.execute("DELETE FROM records WHERE id = ?", ("region:" + schema_codes()[0],))
+        res = self.w.vocabulary_audit()
+        self.assertEqual([schema_codes()[0]], res["missing_in_gemstore"])
+        res = self.w.vocabulary_audit(codes=schema_codes()[2:])            # the file now names fewer codes than the store holds
+        self.assertEqual(sorted(schema_codes()[1:2]), sorted(res["extra_in_gemstore"][:1]))
+        self.assertFalse(res["ok"])
+
+    def test_a_region_record_is_not_counted_as_a_gem_by_the_audit_of_other_kinds(self):
+        self.seeded()
+        self.fill(3)                                                        # ordinary gems must not look like vocabulary
+        self.assertTrue(self.w.vocabulary_audit()["ok"])
+
+
+def schema_codes():
+    from swarmdb import schema
+    return schema.load_vocabulary()[0]
+
+
+class Patrol(Base):
+    def setUp(self):
+        super().setUp()
+        self.pages = []
+
+    def run_patrol(self, **kw):
+        return self.w.patrol(probe_cfg=kw.pop("probe_cfg", PROBE), **kw)
+
+    def test_a_healthy_set_does_not_page_and_reports_every_part_in_one_chain(self):
+        self.w.pager = self.pages.append
+        start = len(self.sink.records)
+        rep = self.run_patrol()
+        self.assertEqual(([], []), (rep["pages"], self.pages))
+        self.assertEqual(sorted(lib.NAMES), sorted(r["store"] for r in rep["probe"]))
+        self.assertEqual(sorted(lib.NAMES), sorted(rep["integrity"]))
+        self.assertTrue({"size", "schema", "locks", "corr", "ms"} <= set(rep))
+        self.assertEqual({rep["corr"]}, {r["corr"] for r in self.sink.records[start:]})
+        self.assertNotIn("page", self.kinds())
+
+    def test_a_corrupt_store_pages_by_name_with_the_chain_and_the_others_stay_quiet(self):
+        self.w.pager = self.pages.append
+        self.corrupt(self.base / "gemstore.sqlite")
+        rep = self.run_patrol()
+        self.assertEqual(["gemstore"], [p["store"] for p in rep["pages"]])
+        self.assertFalse(rep["ok"])
+        self.assertEqual(1, len(self.pages))
+        self.assertEqual((rep["corr"], "gemstore"), (self.pages[0]["corr"], self.pages[0]["store"]))
+        row = [r for r in self.sink.records if r["kind"] == "page"]
+        self.assertEqual(1, len(row))
+        self.assertEqual((False, "gemstore", rep["corr"]), (row[0]["meta"]["ok"], row[0]["meta"]["store"], row[0]["corr"]))
+
+    def test_a_file_that_is_not_a_database_is_down_and_pages_without_raising(self):
+        self.conn.close()
+        for x in ("", "-wal", "-shm"):
+            (self.base / f"giststore.sqlite{x}").unlink(missing_ok=True)
+        (self.base / "giststore.sqlite").write_bytes(b"this is not a database" * 400)
+        rep = self.run_patrol()
+        self.assertEqual(["giststore"], [p["store"] for p in rep["pages"]])
+        self.assertIn("down", rep["pages"][0]["reason"])
+        down = [r for r in rep["probe"] if r["store"] == "giststore"][0]
+        self.assertEqual("down", down["state"])
+
+    def test_a_missing_store_is_down_and_pages(self):
+        self.conn.close()
+        (self.base / "scriptstore.sqlite").unlink()
+        rep = self.run_patrol()
+        self.assertEqual(["scriptstore"], [p["store"] for p in rep["pages"]])
+        self.assertIn("missing", rep["pages"][0]["reason"])
+
+    def test_a_pager_that_raises_cannot_break_the_patrol(self):
+        def boom(_):
+            raise RuntimeError("pager is down")
+        self.w.pager = boom
+        self.conn.close()
+        (self.base / "scriptstore.sqlite").unlink()
+        rep = self.run_patrol()
+        self.assertEqual(1, len(rep["pages"]))
+        self.assertIn("page-failed", self.kinds())
+        self.assertIn("page", self.kinds())
+
+    def test_slow_is_logged_as_slow_and_does_not_page(self):
+        self.w.pager = self.pages.append
+        rep = self.run_patrol(probe_cfg=dict(PROBE, slow_read_p95_ms=0.0))      # every read is "slow"
+        self.assertEqual([], rep["pages"])
+        self.assertEqual(sorted(lib.NAMES), sorted(s["store"] for s in rep["slow"]))
+        self.assertEqual(6, self.kinds().count("slow-store"))
+        self.assertEqual([], self.pages)
+        self.assertFalse(rep["ok"])
+
+    def test_a_schema_mismatch_makes_the_patrol_not_ok_but_does_not_page(self):
+        rep = self.run_patrol(registry=reg(version=2))
+        self.assertEqual([], rep["pages"])
+        self.assertTrue(rep["schema"])
+        self.assertFalse(rep["ok"])
 
 
 if __name__ == "__main__":

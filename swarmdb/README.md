@@ -7,47 +7,75 @@ region-tagged, multi-store memory layer, with every rule held in an editable fil
 
 | Piece | Files | What it proves |
 | --- | --- | --- |
-| Record envelope + region vocabulary | `schema.py`, `record.schema.json`, `fixtures/regions.jsonl` | every record carries id, ts, regions, source (weight where the store uses it); a record missing any is rejected |
-| Six stores | `stores.py`, `stores.json` | one SQLite file per store, same envelope, integrity and quick checks pass, writes need a token |
+| Record envelope + region vocabulary | `schema.py`, `record.schema.json`, `fixtures/regions.jsonl` | every record carries id, ts, regions, source (weight where the store uses it, a correlation id where the store requires one); a record missing any is rejected |
+| Six stores | `stores.py`, `stores.json` | one SQLite file per store, same envelope, integrity and quick checks pass, writes need a token, `synchronous=FULL` (durability wins), one commit per batch of up to 200 |
+| Registry | `registry.py`, `fixtures/registry.jsonl` | one entry per store: relative local path, schema version, tailnet address (a plain field in the file, empty until filed); nothing in the code names a node |
 | Never fully locked | `guard.py`, `hammer.py` | WAL, busy timeout, short `BEGIN IMMEDIATE` transactions, slow holders named, exclusive SQL only inside an announced window |
 | Decay and prune | `rememberwhen.py`, `decay.json` | `w(t) = w0 * 0.5^(age / half_life)` per class, refresh on access, floor prune, hard cap evicts lowest first |
-| Dispenser | `dispenser.py`, `dispenser.json` | context -> region codes -> one ranked packet under a fixed token budget; the only door to the stores; every call logged |
-| Roster | `roster.py`, `roster.schema.json`, `fixtures/roster.jsonl` | one JSONL record per agent: lane, stores it may read or deposit to, regions, status |
-| dbwarden | `dbwarden.py` | integrity, dated snapshots, restore drill, lock audit, checkpoints, rotation by moving, quarantine by moving, heal from the newest verified snapshot |
-| Probe | `probe.py`, `probe.json` | a slow store is flagged before it is down |
-| Proof runs | `proof.py` | scratch-only runs that print the numbers |
+| Dispenser | `dispenser.py`, `dispenser.json` | context -> region codes -> one ranked packet (at most 20 headers inside 600 tokens); the only door to the stores; every call logged with a correlation id and the ids it showed; an agent sees only its own regions |
+| Roster | `roster.py`, `roster.schema.json`, `fixtures/roster.jsonl` | one JSONL record per agent: lane, stores it may read or deposit to, regions, status, plus classification (llm or deterministic), stage, cadence, state inputs and perspective |
+| dbwarden | `dbwarden.py` | integrity, dated snapshots, restore drill and its age, lock audit, size caps, schema-version audit, rememberwhen prune, region-vocabulary audit, checkpoints, rotation and quarantine by moving, heal from the newest verified snapshot, patrol that pages on a down store; one correlation chain per call |
+| Probe | `probe.py`, `probe.json` | a slow store is flagged before it is down; an unreadable file is down, never a crash |
+| Proof runs | `proof.py` | scratch-only runs that print the numbers: stores, drill, packet, stalls, growth, sizes |
 
-Rule files (`*.json`) and sample records (`*.jsonl`) sit beside the code in the package folders. The fixtures are generic. A real vocabulary and roster live outside the repository and are selected with the
+Rule files (`*.json`) and sample records (`*.jsonl`) sit beside the code in the package folders. The fixtures are generic. A real vocabulary, roster and registry live outside the repository and are selected with the
 `SWARMDB_DATA` environment variable; without it the tests use the fixtures and say so when a check is skipped.
 
 ## Running
 
-Each `test_swarmdb_*` module is a plain unittest module (schema, stores, wal, decay, roster, dispenser, dbwarden, probe).
+Each `test_swarmdb_*` module is a plain unittest module (schema, stores, wal, decay, roster, dispenser, dbwarden, probe, registry).
 Run them from the repository root with `python -m unittest <module>`. Independent modules own disjoint files, so they can
-run in parallel processes.
+run in parallel processes. With `synchronous=FULL` every commit is a disk flush (about 60 ms on the loaded disk the numbers were
+taken on), so tests that are not about durability skip the flush on their own connection and the durability tests do not.
 
-## Picks (each lives in an editable file; reconcile by editing that file)
+## Spec reconciliation (2026-12-29)
 
-The design brief for this work was not available to the author; these choices were made from the task statement and are
-listed so they can be corrected cheaply.
+The store table and the stages/cycles component arrived inline after the first build. Each early pick was re-derived against it:
+**changed** (the spec said otherwise or more), **proven** (the spec text settles it, no change needed), **kept** (the spec is silent, the pick stays and stays editable).
+
+| # | Pick | Verdict | Spec source and what changed |
+| --- | --- | --- | --- |
+| 1 | `ts` is integer epoch seconds | kept | the field is required; its format is not stated |
+| 2 | the field is `regions`, a list of 1 to 8 unique codes | proven | "region codes" is a list; the bound of 8 stays a pick |
+| 3 | the vocabulary is eight fixed codes | changed | the eight words are the spec's; the vocabulary is now also stored as records in the gemstore (kind `region`), seeded through the dispenser, audited by dbwarden, never dispensed as a gem |
+| 4 | weight policy per store | kept | "weight where used"; which stores use it is not stated |
+| 5 | unknown fields rejected | kept | not stated |
+| 6 | what each store holds, and how it is queried | changed | the spec states all six: the holds text was rewritten; script records are indexed by name, purpose and language; seals and failures answer "proven or failed"; gems carry preferences, procedures and decisions |
+| 7 | rank by weight x recency x region fit | proven | the product form is the spec's; Jaccard as the fit measure stays a pick |
+| 8 | recency half-life 7 days, default weight 0.5 | kept | not stated |
+| 9 | one header per record, body for the top hits, a fixed token budget | changed | structure proven; the numbers were measured: a header is about 69 characters, top-20 is 496-533 tokens, so at most 20 headers inside 600 tokens (was 800 and 36 headers) |
+| 10 | no region match gives an empty packet | kept | not stated |
+| 11 | the dispenser stamps source, a spoofed source is denied | proven | "stamps ts/source/regions/weight, one door, no agent writes a store directly"; denial of a spoof is the strict reading, kept |
+| 12 | decay classes, floor, hard cap | proven | per-class half-life, floor prune, lowest weight falls off first, size constant after the cap are the spec's; the class names and values stay picks |
+| 13 | re-access refreshes to `w0` | proven | "re-access refreshes"; the tie-break (oldest access, then id) stays a pick |
+| 14 | the action record | changed | the spec asks for correlation ids, who, what, when, result: added `corr` (required in the action store, indexed, queryable), the dispense row now names the ids it showed, and slow holders and maintenance windows join the chain of the call that caused them |
+| 15 | roster: one entry per agent | proven | the seeded list in the brief is 16 names; the count is checked against a private expected file |
+| 16 | roster field is `lane` | kept | the spec names a lane or a node for each agent; the field is called `lane` |
+| 17 | probe thresholds | kept | not stated; one change: an unreadable file is now reported down, not raised (the spec: unreadable = down) |
+| 18 | snapshots, rotation, quarantine, heal | changed | mechanisms proven (dated, restore drill, move never delete, newest verified); added what the spec lists and was missing: size caps, schema-version audit, rememberwhen prune run by dbwarden, restore-drill age, a patrol that pages on a down store. Retention of 3 snapshots stays a pick |
+| 19 | registry conventions unknown | changed | the shape is now the spec's (store, local path first, schema version, tailnet address); built as `registry.py` plus a scan that no address is written in code |
+
+Language policy: the spec says new routing and store code is written in other languages and existing Python is carried until touched.
+This package is Python and is the reference model with its proofs; the ports are separate work and are not claimed here.
+
+## Picks still open (each lives in an editable file)
 
 | Pick | Where it lives |
 | --- | --- |
-| `ts` is integer epoch seconds (UTC); the region field is `regions` (a list of 1 to 8 unique codes) | `record.schema.json` |
 | Weight is required for two stores, optional for two, absent for two | `stores.json` |
-| Unknown fields are rejected; `meta` is a strict object | `record.schema.json` |
 | Region fit is the Jaccard overlap of query regions and record regions; recency half-life is 7 days | `dispenser.json` |
-| Token estimate is `ceil(chars / 4)`; default budget 800 tokens; bodies for the top 3 hits only | `dispenser.json` |
+| Token estimate is `ceil(chars / 4)`; at most 20 headers inside 600 tokens; bodies for the top 3 hits only (measured, see above) | `dispenser.json` |
 | A context that matches no region returns an empty packet | `dispenser.py` |
-| The dispenser stamps `source` with the depositor and rejects a spoofed source | `dispenser.py` |
-| Re-access resets `last_access`, so the weight returns to `w0`; ties evict the oldest access first, then by id | `rememberwhen.py` |
+| Region classes, half-lives, floor 0.05 and cap 10,000 | `decay.json` |
 | Pruned and evicted entries are deleted by design and logged; snapshots, parked files and quarantined files are never deleted | `rememberwhen.py`, `dbwarden.py` |
-| Action log rows: who is `source`, the verb is `kind`, `meta` carries store, count, ok, detail | `actionlog.py` |
-| Region classes, half-lives, floor and cap | `decay.json` |
+| Size caps per store (128 MiB, 16 MiB for the decaying store), warn at 80 percent | `stores.json` |
 | Probe thresholds: slow at read p95 50 ms or slot 100 ms, down at the 5000 ms busy timeout | `probe.json` |
+| A restore drill older than 36 hours is overdue | `stores.json` |
+| Roster values for classification, stage, cadence, state inputs and perspective are picks unless the spec states them | the roster file |
 
 ## What is not proven
 
 * Behaviour on a machine other than the one the numbers were taken on (the disk was saturated, so commit times are pessimistic).
 * Thread-mode hammer numbers are inflated by the interpreter lock; process mode is the authoritative one.
 * No live store, service or agent is connected to any of this.
+* The ports to the languages the spec names, and the wiring of the registry into the dispenser's paths.

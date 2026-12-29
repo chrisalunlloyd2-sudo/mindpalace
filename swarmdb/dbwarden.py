@@ -10,6 +10,14 @@ store is QUARANTINED (moved), and every step is an event in the action log.
     w.checkpoint("gemstore")                # PASSIVE anywhere; TRUNCATE/RESTART only inside an announced window
     w.rotate_snapshots("gemstore", keep=3)  # older ones moved to the park folder
     w.heal("gemstore")                      # corrupt -> quarantine -> restore the newest VERIFIED snapshot -> verify
+    w.size_audit()                          # per-store byte caps (db + wal), warn before over
+    w.drill_audit()                         # when did a restore drill last PASS per store; overdue or never is reported
+    w.schema_audit(registry)                # live schema version vs the code and the registry entry
+    w.prune_rememberwhen()                  # the decaying store's floor prune and hard cap
+    w.vocabulary_audit()                    # the region vocabulary lives in the gemstore as data (the dispenser seeds it)
+    w.patrol(pager=fn)                      # probe + integrity + size + schema + locks; a down or unreadable store PAGES
+
+Every public call is one correlation chain: all the events it logs share one `corr`, so who did what and the result trace together.
 """
 import hashlib
 import json
@@ -17,9 +25,10 @@ import os
 import shutil
 import sqlite3
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
-from . import actionlog, guard, stores
+from . import SCHEMA_VERSION, actionlog, guard, probe, rememberwhen, schema, stores
 
 WHO = "dbwarden"
 
@@ -42,21 +51,47 @@ def _ms(t0):
     return round((time.perf_counter() - t0) * 1000.0, 1)
 
 
+def _chained(fn):
+    """Run the method inside one correlation chain (see DBWarden._chain)."""
+    import functools
+
+    @functools.wraps(fn)
+    def wrapper(self, *a, **kw):
+        with self._chain(fn.__name__):
+            return fn(self, *a, **kw)
+    return wrapper
+
+
 class DBWarden:
-    def __init__(self, base, snaps, park, quarantine, log=None, clock=time.time, windows=None, wal_warn_bytes=8 << 20):
+    def __init__(self, base, snaps, park, quarantine, log=None, clock=time.time, windows=None, wal_warn_bytes=None, pager=None):
         self.base, self.snaps, self.park, self.quar = Path(base), Path(snaps), Path(park), Path(quarantine)
-        self.clock, self.wal_warn = clock, wal_warn_bytes
+        self.clock = clock
         self.spec = stores.load_spec()
+        self.wal_warn = wal_warn_bytes if wal_warn_bytes is not None else self.spec["size_caps"]["wal_warn_bytes"]
         self.log = log or actionlog.ActionLog(actionlog.ListSink(), stores.infra_regions(), clock)
-        self.windows = windows or guard.Windows(self.log.event)
+        self.pager, self._corr = pager, None
+        self.windows = windows or guard.Windows(lambda ev: self.log.event(dict(ev, corr=self._corr)))
+
+    @contextmanager
+    def _chain(self, op):
+        """One correlation chain per outermost call; a nested call (heal -> integrity) joins its caller's chain."""
+        if self._corr is not None:
+            yield self._corr
+            return
+        self._corr = actionlog.new_corr("dbw-" + op, self.clock)
+        try:
+            yield self._corr
+        finally:
+            self._corr = None
 
     def _say(self, verb, store, count=0, ok=True, detail=None):
-        self.log.log(WHO, verb, store, None, count, ok, detail)
+        self.log.log(WHO, verb, store, None, count, ok, detail, self._corr)
 
     def _stamp(self):
         return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(self.clock()))
 
     # ---- integrity ----
+    @_chained
     def integrity(self, store, path=None):
         """{'ok', 'integrity', 'quick', 'ms'}; a file that cannot even be opened as a database is a failure, not an exception."""
         t0 = time.perf_counter()
@@ -81,6 +116,7 @@ class DBWarden:
     def snapshot_dir(self, store):
         return self.snaps / store
 
+    @_chained
     def snapshot(self, store, backup_pages=256, backup_sleep=0.0):
         """Online dated copy via the backup API (readers and writers keep going), one self-contained file, with a sha256 manifest."""
         t0 = time.perf_counter()
@@ -127,6 +163,7 @@ class DBWarden:
                 continue
         return sorted(out, key=lambda m: (m["ts"], m["file"]), reverse=True)
 
+    @_chained
     def verify_snapshot(self, path):
         """(ok, reasons). Hash, integrity, row count and schema version must all match the manifest."""
         path = Path(path)
@@ -166,6 +203,7 @@ class DBWarden:
         return ok, reasons
 
     # ---- restore drill ----
+    @_chained
     def restore_drill(self, snapshot_path, scratch):
         """Restore a snapshot into a scratch folder and prove it works. Never touches the live store."""
         t0 = time.perf_counter()
@@ -200,6 +238,7 @@ class DBWarden:
         return res
 
     # ---- locks ----
+    @_chained
     def lock_audit(self, window_s=3600):
         """Per store: WAL mode, WAL size, whether the write slot is held right now, and slow holders seen recently (by name)."""
         findings, now = [], int(self.clock())
@@ -209,7 +248,16 @@ class DBWarden:
                 findings.append({"store": store, "problem": "store file is missing"})
                 continue
             # a raw connection: the audit must look, never repair (stores.connect would switch the file back to WAL)
-            conn = sqlite3.connect(f"file:{path.as_posix()}?mode=rw", uri=True, timeout=0, isolation_level=None)
+            try:
+                conn = sqlite3.connect(f"file:{path.as_posix()}?mode=rw", uri=True, timeout=0, isolation_level=None)
+                conn.execute("PRAGMA schema_version").fetchone()                  # the first read: an unreadable file fails here
+            except sqlite3.Error as e:
+                findings.append({"store": store, "problem": f"cannot read the store: {type(e).__name__}"})
+                try:
+                    conn.close()
+                except (NameError, sqlite3.Error):
+                    pass
+                continue
             try:
                 mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
                 locking = conn.execute("PRAGMA locking_mode").fetchone()[0]
@@ -240,6 +288,7 @@ class DBWarden:
         self._say("lock-audit", None, len(findings), not findings, f"{len(findings)} finding(s)")
         return findings
 
+    @_chained
     def checkpoint(self, store, mode="PASSIVE"):
         """PASSIVE never blocks anyone. TRUNCATE and RESTART need an announced maintenance window."""
         conn = stores.connect(store, self.base, spec=self.spec, create=False)
@@ -259,6 +308,7 @@ class DBWarden:
         return res
 
     # ---- rotation (move, never delete) ----
+    @_chained
     def rotate_snapshots(self, store, keep=3):
         """Keep the newest `keep` snapshots in place; MOVE the rest (and their manifests) to the park folder."""
         moved = []
@@ -277,6 +327,7 @@ class DBWarden:
         return moved
 
     # ---- quarantine + restore ----
+    @_chained
     def quarantine(self, store):
         """MOVE a store's files (db, -wal, -shm) to a dated quarantine folder. Nothing is deleted."""
         base = stores.db_path(store, self.base, self.spec)
@@ -312,6 +363,7 @@ class DBWarden:
                     raise
                 time.sleep(pause)
 
+    @_chained
     def restore_from_newest_verified(self, store):
         """Copy the newest snapshot that VERIFIES to the live path (skipping any that fail) and check the result."""
         t0 = time.perf_counter()
@@ -336,6 +388,7 @@ class DBWarden:
         self._say("restore", store, 0, False, "no verified snapshot")
         return {"ok": False, "from": None, "records": 0, "skipped": skipped, "ms": _ms(t0)}
 
+    @_chained
     def heal(self, store):
         """Check the live store; if it is bad, quarantine it and restore the newest verified snapshot. Returns a report with timings."""
         t0 = time.perf_counter()
@@ -352,3 +405,157 @@ class DBWarden:
         rep["duration_ms"] = _ms(t0)
         self._say("heal", store, 0, rep["healed"] or before["ok"], rep["action"])
         return rep
+
+    # ---- restore-drill age: a drill that is not repeated is an assumption again ----
+    @_chained
+    def drill_audit(self, max_age_s=None):
+        """Per store: when did a restore drill last PASS (read from the action log), and is it older than max_age_s?
+        -> list of {'store', 'last_pass_ts', 'age_s', 'state'} with state ok | overdue | never. Reports; it does not run a drill."""
+        limit = int(max_age_s if max_age_s is not None else self.spec["restore_drill"]["max_age_s"])
+        now, newest = int(self.clock()), {}
+        try:
+            ac = stores.connect("actionstore", self.base, spec=self.spec, create=False)
+            try:
+                for r in stores.query(ac, kind="restore-drill", limit=2000):
+                    m = r["meta"] or {}
+                    if m.get("ok") and m.get("store") and m["store"] not in newest:
+                        newest[m["store"]] = r["ts"]
+            finally:
+                ac.close()
+        except (FileNotFoundError, sqlite3.Error):
+            pass
+        out = []
+        for store in self.spec["stores"]:
+            ts = newest.get(store)
+            age = None if ts is None else max(0, now - ts)
+            out.append({"store": store, "last_pass_ts": ts, "age_s": age, "state": "never" if ts is None else "overdue" if age > limit else "ok"})
+        bad = [x for x in out if x["state"] != "ok"]
+        self._say("drill-audit", None, len(bad), not bad, f"{len(bad)} of {len(out)} stores not drilled within {limit}s")
+        return out
+
+    # ---- size caps ----
+    @_chained
+    def size_audit(self):
+        """Per store: bytes on disk (db + wal + shm) against its cap from the store table. state = ok | warn (>= warn_fraction) | over.
+        Nothing is deleted here: an over-cap store is reported, and the owner of the data decides (the decaying store is pruned by
+        prune_rememberwhen; the others are rotated by move)."""
+        warn_at, out = float(self.spec["size_caps"]["warn_fraction"]), []
+        for store, s in self.spec["stores"].items():
+            base = stores.db_path(store, self.base, self.spec)
+            total = sum(Path(str(base) + suf).stat().st_size for suf in ("", "-wal", "-shm") if Path(str(base) + suf).exists())
+            cap = int(s["max_bytes"])
+            state = "over" if total >= cap else "warn" if total >= warn_at * cap else "ok"
+            wal = Path(str(base) + "-wal")
+            out.append({"store": store, "bytes": total, "max_bytes": cap, "fraction": round(total / cap, 4), "state": state,
+                        "wal_bytes": wal.stat().st_size if wal.exists() else 0})
+            self._say("size-audit", store, total, state == "ok", f"{state} {total}B of {cap}B")
+        return out
+
+    # ---- schema versions ----
+    @_chained
+    def schema_audit(self, registry=None):
+        """Per store: the live schema version (PRAGMA user_version and store_meta) must equal the code's, and the registry's entry if given.
+        -> list of findings (empty = all agree). A store that cannot be read is a finding, not an exception."""
+        findings = []
+        for store in self.spec["stores"]:
+            path = stores.db_path(store, self.base, self.spec)
+            if not path.exists():
+                findings.append({"store": store, "problem": "store file is missing"})
+                continue
+            try:
+                conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=5)
+                try:
+                    uv = conn.execute("PRAGMA user_version").fetchone()[0]
+                    mv = conn.execute("SELECT value FROM store_meta WHERE key='schema_version'").fetchone()
+                finally:
+                    conn.close()
+            except sqlite3.Error as e:
+                findings.append({"store": store, "problem": f"cannot read the schema version: {type(e).__name__}"})
+                continue
+            want = SCHEMA_VERSION if registry is None else registry_expected(registry, store)
+            if uv != SCHEMA_VERSION:
+                findings.append({"store": store, "problem": f"user_version {uv} != code schema version {SCHEMA_VERSION}"})
+            if mv is None or str(mv[0]) != str(uv):
+                findings.append({"store": store, "problem": f"store_meta schema_version {mv[0] if mv else None} != user_version {uv}"})
+            if registry is not None and uv != want:
+                findings.append({"store": store, "problem": f"user_version {uv} != registry schema version {want}"})
+        self._say("schema-audit", None, len(findings), not findings, f"{len(findings)} finding(s)")
+        return findings
+
+    # ---- rememberwhen prune (dbwarden runs it; the math lives in rememberwhen.py) ----
+    @_chained
+    def prune_rememberwhen(self, config=None):
+        """Floor prune then hard cap. Returns the counts and timings; every removal is logged by name under this call's chain."""
+        t0 = time.perf_counter()
+        conn = stores.connect("rememberwhen", self.base, spec=self.spec, create=False)
+        try:
+            rw = rememberwhen.RememberWhen(conn, config=config, clock=self.clock, log=self.log)
+            rw.corr = self._corr
+            before = rw.count()
+            floor_gone = rw.prune()
+            cap_gone = rw.enforce_cap()
+            res = {"before": before, "pruned_below_floor": len(floor_gone), "evicted_for_cap": len(cap_gone), "after": rw.count(), "ms": _ms(t0)}
+        finally:
+            conn.close()
+        self._say("prune", "rememberwhen", res["pruned_below_floor"] + res["evicted_for_cap"], True,
+                  f"{res['before']}->{res['after']} floor={res['pruned_below_floor']} cap={res['evicted_for_cap']} {res['ms']}ms")
+        return res
+
+    # ---- the region vocabulary lives in the gemstore as data (the dispenser seeds it; dbwarden only checks) ----
+    @_chained
+    def vocabulary_audit(self, codes=None):
+        """The vocabulary file and the gemstore must name the same codes. -> {'ok', 'missing_in_gemstore', 'extra_in_gemstore'}."""
+        want = set(codes if codes is not None else schema.load_vocabulary()[0])
+        conn = stores.connect("gemstore", self.base, spec=self.spec, create=False)
+        try:
+            have = {r["regions"][0] for r in stores.query(conn, kind="region", limit=10000)}
+        finally:
+            conn.close()
+        res = {"ok": want == have, "missing_in_gemstore": sorted(want - have), "extra_in_gemstore": sorted(have - want)}
+        self._say("vocabulary-audit", "gemstore", len(res["missing_in_gemstore"]) + len(res["extra_in_gemstore"]), res["ok"],
+                  f"missing={res['missing_in_gemstore']} extra={res['extra_in_gemstore']}")
+        return res
+
+    # ---- the patrol: an unreadable store is down, and down pages ----
+    def _page(self, store, reason):
+        """A page is an action-log record (kind 'page', ok false) and, when a pager was given, a call to it. Never raises."""
+        self._say("page", store, 0, False, reason)
+        if self.pager is not None:
+            try:
+                self.pager({"store": store, "reason": reason, "corr": self._corr, "ts": int(self.clock())})
+            except Exception:
+                self._say("page-failed", store, 0, False, "the pager raised")
+
+    @_chained
+    def patrol(self, registry=None, probe_cfg=None):
+        """One sweep: read-latency probe, integrity of every store, size caps, schema versions and lock audit, all under one chain.
+        A store that is down (missing, unreadable, or the probe step took as long as the busy timeout) or fails integrity pages;
+        a slow store is logged as slow. -> {'corr', 'probe', 'integrity', 'size', 'schema', 'locks', 'pages', 'slow', 'ok'}"""
+        t0 = time.perf_counter()
+        pr = probe.probe_all(self.base, probe_cfg, self.spec)
+        pages, slow, integ = [], [], {}
+        for r in pr:
+            if r["state"] == "down":
+                pages.append({"store": r["store"], "reason": "down: " + r["reason"]})
+            elif r["state"] == "slow":
+                slow.append({"store": r["store"], "reason": r["reason"]})
+                self._say("slow-store", r["store"], 0, False, r["reason"])
+        down = {p["store"] for p in pages}
+        for store in self.spec["stores"]:
+            if store in down:
+                continue
+            integ[store] = self.integrity(store)
+            if not integ[store]["ok"]:
+                pages.append({"store": store, "reason": "integrity: " + integ[store]["integrity"]})
+        size, sch, locks = self.size_audit(), self.schema_audit(registry), self.lock_audit()
+        for p in pages:
+            self._page(p["store"], p["reason"])
+        rep = {"corr": self._corr, "probe": pr, "integrity": integ, "size": size, "schema": sch, "locks": locks, "pages": pages, "slow": slow,
+               "ok": not pages and not slow and not sch and all(x["state"] != "over" for x in size), "ms": _ms(t0)}
+        self._say("patrol", None, len(pages), rep["ok"], f"pages={len(pages)} slow={len(slow)} schema={len(sch)} {rep['ms']}ms")
+        return rep
+
+
+def registry_expected(registry, store):
+    from . import registry as reg
+    return reg.expected_schema_version(registry, store)

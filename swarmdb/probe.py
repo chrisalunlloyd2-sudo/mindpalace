@@ -61,7 +61,11 @@ def probe_all(base, cfg=None, spec=None):
         if not path.exists():
             out.append({"store": store, "state": "down", "reason": "store file is missing", "samples": 0})
             continue
-        conn = stores.connect(store, base, busy_timeout_ms=int((cfg or load_config())["down_ms"]), spec=spec, create=False)
+        try:
+            conn = stores.connect(store, base, busy_timeout_ms=int((cfg or load_config())["down_ms"]), spec=spec, create=False)
+        except sqlite3.Error as e:                                  # an unreadable file is a store that is down, not a crash
+            out.append({"store": store, "state": "down", "reason": f"cannot open: {type(e).__name__}: {str(e)[:60]}", "samples": 0})
+            continue
 
         def rd(c=conn):
             c.execute("SELECT id FROM records WHERE id IN (SELECT record_id FROM record_regions LIMIT 1) LIMIT 1").fetchall()
