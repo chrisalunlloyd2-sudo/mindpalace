@@ -82,7 +82,7 @@ the scout says "game down", and nobody knows why. Sweeping them converts
 > makes the in-game editor usable for real work instead of peeking.
 > Memory fencing (#6) stops Ollama models from starving the game's RAM.
 > Live search overlay (#7) turns the console-only search into something
-> discoverable by players who never read the docs. Chunked streaming (#8)
+> discoverable by players who never read the docs. Chunked streaming (#8, shipped)
 > stops the outside world from drawing itself whole when you can only see
 > a slice.
 
@@ -90,9 +90,9 @@ the scout says "game down", and nobody knows why. Sweeping them converts
 |---|------|-----|---|---|---|---|-------|---------|
 | 4 | Frame-time profiling pass on HD 510 (BACKLOG 13, feeds the 60fps budget) | performance | 4 | 4 | 2 | 2 | 4.0 | none — needs an idle hour on the box |
 | 5 | Editor upgrade: syntax highlight, undo/redo, multi-file (BACKLOG 8, step 118) | menus | 4 | 4 | 3 | 2 | 2.7 | after Tier 1 |
-| 6 | Memory fencing: RAM cap + model-unload policy (BACKLOG 14) | performance | 4 | 3 | 3 | 3 | 1.3 | SIMS unload pattern study |
+| 6 | Memory fencing: RAM cap + model-unload policy (BACKLOG 14). Half SHIPPED (#68): the RAM cap + disk guard are the game's own JVM heap and disk fence (ModelScheduler.java:53-54 `MIN_FREE_HEAP_BYTES`/`MIN_FREE_DISK_BYTES`, `resourcesAvailable()` :344, 3 call sites). Still open: the model-unload policy (`LoRASwitcher.unload()` is simulation only, LoRASwitcher.java:41; it does not unload an Ollama model) | performance | 4 | 3 | 3 | 3 | 1.3 | SIMS unload pattern study |
 | 7 | Live search overlay upgrade (in-HUD typeahead on /) | gameplay | 3 | 4 | 2 | 1 | 6.0 | after Tier 1 (low risk, nice UX) |
-| 8 | Chunked outside-world streaming + weather sync (BACKLOG 16) | performance/visuals | 3 | 3 | 3 | 2 | 1.5 | profiling first (item 4) |
+| 8 | ~~Chunked outside-world streaming + weather sync (BACKLOG 16)~~ SHIPPED: streaming #322 (`WorldBuilder.chunkVisibleAt` :99, `OutsideWorld.chunkVisible` :364); weather d6203e7 (`OutsideWorld.weather()` :113) + producer `scripts/weather_pull.py` (#463) | performance/visuals | 3 | 3 | 3 | 2 | 1.5 | done |
 
 ## Tier 3 — PROMOTED / CONTRACTS (multi-day, milestone-gated)
 
