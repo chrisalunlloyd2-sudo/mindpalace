@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "note": "thresholds are picks; a store is flagged SLOW well before it is DOWN",
+  "samples": 7,
+  "slow_read_p95_ms": 50.0,
+  "slow_slot_ms": 100.0,
+  "down_ms": 5000.0
+}
