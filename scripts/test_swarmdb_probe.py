@@ -130,5 +130,55 @@ class Real(unittest.TestCase):
         self.assertTrue(P.line({"store": "x", "state": "down", "reason": "store file is missing", "samples": 0}).startswith("x"))
 
 
+class PerStore(unittest.TestCase):
+    """Backlog (i): thresholds per store from the measured latency."""
+
+    SHIPPED = P.load_config()
+
+    def timed(self, store, read_ms, slot_ms, cfg=None):
+        f = FakeTimer(list(read_ms) + [slot_ms])
+        return P.probe_store(store, f.op, f.op, cfg or self.SHIPPED, timer=f)
+
+    def test_the_shipped_table_is_250_ms_for_batch_stores_and_750_for_one_record_stores(self):
+        t = {r["store"]: r for r in P.table(self.SHIPPED)}
+        self.assertEqual({"gemstore": 250.0, "giststore": 250.0, "nmctstore": 250.0, "scriptstore": 250.0, "rememberwhen": 750.0, "actionstore": 750.0},
+                         {s: r["slow_slot_ms"] for s, r in t.items()})
+        self.assertEqual({100.0}, {r["slow_read_p95_ms"] for r in t.values()})
+        self.assertEqual({5000.0}, {r["down_ms"] for r in t.values()})
+
+    def test_a_300_ms_slot_is_slow_for_a_batch_store_and_fine_for_the_action_log(self):
+        self.assertEqual("slow", self.timed("gemstore", [1] * 7, 300)["state"])
+        self.assertEqual("ok", self.timed("actionstore", [1] * 7, 300)["state"])
+        self.assertEqual("ok", self.timed("rememberwhen", [1] * 7, 300)["state"])
+
+    def test_even_the_action_log_is_slow_at_750_and_down_at_the_busy_timeout(self):
+        self.assertEqual("slow", self.timed("actionstore", [1] * 7, 750)["state"])
+        self.assertEqual("down", self.timed("actionstore", [1] * 7, 5000)["state"])
+        self.assertEqual("down", self.timed("gemstore", [1] * 7, 5000)["state"])
+
+    def test_read_p95_is_100_ms_for_every_store(self):
+        for s in ("gemstore", "actionstore"):
+            self.assertEqual("ok", self.timed(s, [1, 1, 1, 1, 1, 1, 60], 1)["state"], s)
+            self.assertEqual("slow", self.timed(s, [1, 1, 1, 1, 1, 1, 100], 1)["state"], s)
+
+    def test_the_reason_names_the_limit_of_that_store(self):
+        self.assertIn("limit 750.0", self.timed("actionstore", [1] * 7, 800)["reason"])
+        self.assertIn("limit 250.0", self.timed("gemstore", [1] * 7, 800)["reason"])
+
+    def test_a_store_without_an_entry_uses_the_default_and_a_config_without_per_store_still_works(self):
+        self.assertEqual((100.0, 250.0), P.limits(self.SHIPPED, "some-new-store"))
+        self.assertEqual((50.0, 100.0), P.limits(CFG, "actionstore"))
+        self.assertEqual("slow", run([1] * 5, 150)["state"])
+
+    def test_an_override_can_set_the_read_limit_too_and_only_for_its_store(self):
+        cfg = dict(CFG, per_store={"gemstore": {"slow_read_p95_ms": 500.0}})
+        self.assertEqual((500.0, 100.0), P.limits(cfg, "gemstore"))
+        self.assertEqual((50.0, 100.0), P.limits(cfg, "giststore"))
+        slow_read = [1, 1, 1, 1, 200]
+        f, g = FakeTimer(slow_read + [1]), FakeTimer(slow_read + [1])
+        self.assertEqual("ok", P.probe_store("gemstore", f.op, f.op, cfg, timer=f)["state"])
+        self.assertEqual("slow", P.probe_store("giststore", g.op, g.op, cfg, timer=g)["state"])
+
+
 if __name__ == "__main__":
     unittest.main()

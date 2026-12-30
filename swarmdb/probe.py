@@ -4,6 +4,9 @@ Per store it times a few indexed reads and the acquisition of the write slot (BE
     ok    p95 read under slow_read_p95_ms and slot under slow_slot_ms
     slow  either is over its limit but the store still answers
     down  an error, or any step took as long as the busy timeout (down_ms)
+
+The limits can differ per store: a "per_store" block in the config overrides slow_read_p95_ms and slow_slot_ms for the store it names
+(a store written one record at a time holds the slot longer than one written in batches). down_ms is the same for every store.
 """
 import json
 import sqlite3
@@ -18,6 +21,19 @@ CONFIG_PATH = Path(__file__).resolve().parent / "data" / "probe.json"
 def load_config(path=None):
     with open(path or CONFIG_PATH, encoding="utf-8") as fh:
         return json.load(fh)
+
+
+def limits(cfg, store):
+    """-> (slow_read_p95_ms, slow_slot_ms) for one store: the config's own values, overridden by its per_store entry if it has one."""
+    over = (cfg.get("per_store") or {}).get(store) or {}
+    return float(over.get("slow_read_p95_ms", cfg["slow_read_p95_ms"])), float(over.get("slow_slot_ms", cfg["slow_slot_ms"]))
+
+
+def table(cfg=None, spec=None):
+    """The thresholds in force per store: [{'store', 'slow_read_p95_ms', 'slow_slot_ms', 'down_ms'}]."""
+    cfg = cfg or load_config()
+    spec = spec or stores.load_spec()
+    return [dict(zip(("store", "slow_read_p95_ms", "slow_slot_ms"), (s,) + limits(cfg, s)), down_ms=float(cfg["down_ms"])) for s in spec["stores"]]
 
 
 def _p(xs, q):
@@ -44,10 +60,11 @@ def probe_store(store, read_fn, slot_fn, cfg=None, timer=time.perf_counter):
     worst = max([x for x in (res["read_max_ms"], slot or 0.0)])
     if err or worst >= cfg["down_ms"]:
         res["state"], res["reason"] = "down", err or f"a step took {worst:.0f} ms (limit {cfg['down_ms']:.0f})"
-    elif res["read_p95_ms"] >= cfg["slow_read_p95_ms"] or (slot or 0.0) >= cfg["slow_slot_ms"]:
+    elif res["read_p95_ms"] >= limits(cfg, store)[0] or (slot or 0.0) >= limits(cfg, store)[1]:
+        read_lim, slot_lim = limits(cfg, store)
         res["state"] = "slow"
-        res["reason"] = f"read p95 {res['read_p95_ms']} ms (limit {cfg['slow_read_p95_ms']})" if res["read_p95_ms"] >= cfg["slow_read_p95_ms"] \
-            else f"write slot took {res['slot_ms']} ms (limit {cfg['slow_slot_ms']})"
+        res["reason"] = f"read p95 {res['read_p95_ms']} ms (limit {read_lim})" if res["read_p95_ms"] >= read_lim \
+            else f"write slot took {res['slot_ms']} ms (limit {slot_lim})"
     else:
         res["state"] = "ok"
     return res
