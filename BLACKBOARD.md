@@ -18,7 +18,7 @@ code; only the genuinely-open residues below remain. Style matches Phase A's str
 - ~A2. Chat: direct conversational reply path, bypass 5-min gate for user messages~ ✅ DONE — ModelScheduler.submitImmediate (ModelScheduler.java:124)
 
 ### Phase B — Avatars (90s polygon aesthetic) — PARTIAL
-- ~B1. Replace basic player/agent boxes with geometric polygon bodies (low-poly limbs, head, arms)~ ✅ SHIPPED AS BOX-RENDERER ANALOG — GameEngine NPC draw: anthropometric proportions (shoulders/hips/arms/legs per sex), head/shoulder/hip/leg geometry, AvatarDescriptor overrides (skin/clothing/proportions); avatar/ package (AvatarLibrary presets incl. Cortana, AvatarDescriptor, CharacterDNA, AvatarImporter). NOT true polygon meshes — bodies are cubes + hex prism; a real low-poly mesh swap stays open.
+- ~B1. Replace basic player/agent boxes with geometric polygon bodies (low-poly limbs, head, arms)~ ✅ SHIPPED AS BOX-RENDERER ANALOG — GameEngine NPC draw: anthropometric proportions (shoulders/hips/arms/legs per sex), head/shoulder/hip/leg geometry, AvatarDescriptor overrides (skin/clothing/proportions); avatar/ package (AvatarLibrary presets incl. Cortana, AvatarDescriptor, CharacterDNA, AvatarImporter). NOT true polygon meshes — bodies are cubes + hex prism; a real low-poly mesh swap stays open (deferred as wishlist: #372, closed not-planned 2026-12-19).
 - ~B2. Walk/arm-swing animation, idle bob, per-agent color/role silhouette~ ✅ SHIPPED — GameEngine "Gait: walk-cycle swing + idle bob (B2)": bob phase sine, walking swing 0.5, legSwing; holo tint per sex/role.
 - B3. Player model visible in 3rd person? (or keep 1st person + show agents only) — STILL OPEN (no 3rd-person camera path found in source)
 

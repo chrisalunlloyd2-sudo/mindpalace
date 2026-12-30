@@ -80,7 +80,7 @@ in `e2e.sh`).
 **Next action (extend, not redo):** `[SPEC]` II extras still open — bezier
 lightning conduits between linked portals, Alcubierre FOV-punch camera warp,
 particle ingest/egress, proximity acoustics. Add as a "portal polish" slice
-on top of the existing network.
+on top of the existing network. (Deferred as wishlist: #338, closed not-planned 2026-12-19.)
 
 ---
 
@@ -363,7 +363,7 @@ slice (later; Java port where feasible, worker-offload the heavy math).**
 4. ~§4 avatars (Phase B1→B2→B3)~ ✅ DONE per §4 status block (`f93243e`)
 5. ~§8 engine TOOLS execution loop~ ✅ DONE per §8 status block
 6. §7 chat priority queue (user chat never waits behind autonomous) — P1/P2/P3/P5 items ✅ shipped (P3 onChatMessage #290); queue itself = P1 userWorker
-7. ~~§3 portal polish: paired colors~~ ✅ DONE (TASK_0001, `PortalTheme.java`) — conduits + Alcubierre jump still open (→ §3)
+7. ~~§3 portal polish: paired colors~~ ✅ DONE (TASK_0001, `PortalTheme.java`) — conduits + Alcubierre jump still open (→ §3) — deferred as wishlist (#338, closed not-planned 2026-12-19)
 8. §6 spring-damper camera + astral walk
 9. §5 sky/outside streaming + local weather
 10. §13 editor: syntax highlight + undo/redo + multi-file
