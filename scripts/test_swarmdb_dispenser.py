@@ -358,6 +358,22 @@ class Outbox(unittest.TestCase):
         d.deposit("agent-b", "giststore", self.rec("n2"))
         self.assertEqual((0, 3), (self.pending(d), len(self.logged(d))))
 
+    def test_after_a_drain_the_count_starts_again(self):
+        d = self.disp(outbox_drain_rows=3)
+        for i in range(4):
+            d.deposit("agent-b", "giststore", self.rec(f"r{i}"))
+        self.assertEqual((1, 3), (self.pending(d), len(self.logged(d))), "the fourth deposit is the first of the next batch")
+
+    def test_the_seconds_are_counted_from_the_last_drain_not_from_the_first_deposit(self):
+        d = self.disp(outbox_drain_rows=2, outbox_drain_s=10)
+        d.deposit("agent-b", "giststore", self.rec("w0"))
+        self.now[0] += 8
+        d.deposit("agent-b", "giststore", self.rec("w1"))                       # the second deposit drains by count at t = 8
+        self.assertEqual((0, 2), (self.pending(d), len(self.logged(d))))
+        self.now[0] += 4                                                        # t = 12: 12 s since the first deposit, 4 s since the drain
+        d.deposit("agent-b", "giststore", self.rec("w2"))
+        self.assertEqual((1, 2), (self.pending(d), len(self.logged(d))))
+
     def test_deposits_drain_after_the_configured_seconds(self):
         d = self.disp(outbox_drain_rows=1000, outbox_drain_s=10)
         d.deposit("agent-b", "giststore", self.rec("t0"))
@@ -373,8 +389,10 @@ class Outbox(unittest.TestCase):
         d.deposit("agent-b", "giststore", self.rec("c1"))
         d.deposit("agent-b", "gemstore", self.rec("c2"))
         d.close()
-        d2 = self.disp()
-        self.assertEqual((0, 0, 2), (self.pending(d2), self.pending(d2, "gemstore"), len(self.logged(d2))))
+        raw = {s: stores.connect(s, self._td.name, create=False) for s in ("giststore", "gemstore", "actionstore")}      # not through a dispenser: no recovery on open
+        self.addCleanup(lambda: [c.close() for c in raw.values()])
+        self.assertEqual((0, 0), (stores.outbox_pending(raw["giststore"]), stores.outbox_pending(raw["gemstore"])))
+        self.assertEqual(2, len([r for r in stores.query(raw["actionstore"], limit=50) if r["kind"] == "deposit"]))
 
     def test_rows_a_stopped_run_left_behind_are_recovered_when_the_store_is_next_opened(self):
         d = self.disp(outbox_drain_rows=1000)
