@@ -1176,6 +1176,12 @@ public final class SimsHardening100 {
             q.actualVote("p1", (m, pr) -> { asked.add(m); return java.util.concurrent.CompletableFuture.completedFuture("APPROVE"); });
             return asked.size() == 3 && q.getProposal("p1").skippedDecided.isEmpty();
         }));
+        cs.add(new Case("ollama.readTimeoutAlignsWithVoteWait", () ->
+            com.mindpalace.agent.OllamaClient.readTimeoutSecondsFor(30_000L, 0L) == 120      // default vote wait: unchanged
+            && com.mindpalace.agent.OllamaClient.readTimeoutSecondsFor(180_000L, 0L) == 190  // the live flag: vote wait + 10 s
+            && com.mindpalace.agent.OllamaClient.readTimeoutSecondsFor(180_000L, 240L) == 240 // explicit override wins
+            && com.mindpalace.agent.OllamaClient.readTimeoutSecondsFor(9_999_999L, 0L) == 600 // capped
+            && com.mindpalace.agent.OllamaClient.readTimeoutSecondsFor(0L, 0L) == 120));
         cs.add(new Case("quorum.unknownModelCastVisibleHeuristic", () -> {
             WeightedQuorumVote q = new WeightedQuorumVote(1, 1, 1);
             q.registerProposal("p1", "t", 0, 0);
