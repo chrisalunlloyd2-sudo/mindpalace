@@ -905,6 +905,22 @@ class NightlyDrill(Base):
         self.assertEqual(1, rc)
         self.assertEqual("drill-age oldest=none stores=6 failed=1 overdue=0 never=1 NOT-OK", out.getvalue().strip())
 
+    def test_the_hours_given_become_seconds_and_the_keep_count_goes_on(self):
+        import unittest.mock as mock
+        from swarmdb import nightly as N
+        rep = {"ok": True, "oldest_age_h": 0.0, "drills": [], "failed": [], "overdue": [], "never": []}
+        with mock.patch.object(N, "run", return_value=rep) as run:
+            self.assertEqual(0, N.main(["--base", "b", "--snaps", "s", "--park", "p", "--quarantine", "q", "--keep", "2", "--max-age-hours", "1.5"]))
+        self.assertEqual((2, 5400), (run.call_args.args[4], run.call_args.args[5]))
+
+    def test_run_hands_the_keep_count_and_the_age_limit_to_the_warden(self):
+        import unittest.mock as mock
+        from swarmdb import nightly as N
+        with mock.patch.object(N.dbwarden, "DBWarden") as warden:
+            warden.return_value.nightly_drill.return_value = {"ok": True}
+            N.run(self.base, self.snaps, self.park, self.quar, keep=2, max_age_s=100)
+        warden.return_value.nightly_drill.assert_called_once_with(keep=2, max_age_s=100)
+
     def test_a_usage_error_is_exit_two(self):
         import contextlib
         import io
