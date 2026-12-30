@@ -27,7 +27,7 @@ Rule files (`*.json`) and sample records (`*.jsonl`) sit beside the code in the 
 
 ## Running
 
-Each `test_swarmdb_*` module is a plain unittest module (schema, stores, wal, decay, roster, dispenser, dbwarden, probe, registry).
+Each `test_swarmdb_*` module is a plain unittest module (schema, stores, wal, decay, roster, dispenser, dbwarden, probe, registry, usesuccess, elicit).
 Run them from the repository root with `python -m unittest <module>`. Independent modules own disjoint files, so they can
 run in parallel processes. With `synchronous=FULL` every commit is a disk flush (about 60 ms on the loaded disk the numbers were
 taken on), so tests that are not about durability skip the flush on their own connection and the durability tests do not.
