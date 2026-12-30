@@ -439,7 +439,8 @@ class Outbox(unittest.TestCase):
         for i in range(450):
             stores.outbox_put(c, d.log.build("agent-b", "deposit", "giststore", ["smoother"], 1, True, f"h{i}", f"c{i}"))
         c.execute("COMMIT")
-        with mock.patch.object(stores, "outbox_drain", return_value=200) as od:         # a broken drain: it says 200 moved and removes nothing
+        # a broken drain: it says 200 moved and removes nothing; a runaway loop meets the error after 20 calls instead of hanging the run
+        with mock.patch.object(stores, "outbox_drain", side_effect=[200] * 20 + [RuntimeError("runaway")]) as od:
             self.assertEqual(600, d.flush_log())
         self.assertEqual(3, od.call_count, "ceil(450 / 200) batches, not forever")
 
