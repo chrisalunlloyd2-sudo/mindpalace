@@ -791,6 +791,128 @@ class DrillAge(Base):
         self.assertEqual({"never"}, {x["state"] for x in self.w.drill_audit()})
 
 
+class NightlyDrill(Base):
+    """Row 198: the restore drill runs every night and the age of the last passing drill is reported in hours."""
+
+    def setUp(self):
+        super().setUp()
+        self.ac = stores.connect("actionstore", self.base)
+        self.addCleanup(self.ac.close)
+        self.pages = []
+        self.real = W.DBWarden(self.base, self.snaps, self.park, self.quar, actionlog.ActionLog(actionlog.StoreSink(self.ac), ["smoother"], self.clock),
+                               self.clock, pager=self.pages.append)
+
+    def lose(self, store):
+        for x in ("", "-wal", "-shm"):
+            (self.base / (store + ".sqlite" + x)).unlink(missing_ok=True)
+
+    def test_every_store_is_snapshotted_and_drilled_and_the_age_is_zero_hours_right_after(self):
+        r = self.real.nightly_drill()
+        self.assertEqual((True, [], [], []), (r["ok"], r["failed"], r["overdue"], r["never"]))
+        self.assertEqual(sorted(stores.load_spec()["stores"]), sorted(d["store"] for d in r["drills"]))
+        self.assertEqual({True}, {d["ok"] for d in r["drills"]})
+        self.assertEqual({"ok"}, {a["state"] for a in r["audit"]})
+        self.assertEqual({0.0}, {a["age_h"] for a in r["audit"]})
+        self.assertEqual(0.0, r["oldest_age_h"])
+        self.assertEqual([], self.pages)
+
+    def test_a_missed_night_is_overdue_and_the_next_run_clears_it(self):
+        self.real.nightly_drill()
+        self.clock.tick(100 * 3600)
+        self.assertEqual({"overdue"}, {a["state"] for a in self.real.drill_audit()})
+        r = self.real.nightly_drill()
+        self.assertEqual((True, 0.0), (r["ok"], r["oldest_age_h"]))
+        self.assertEqual({"ok"}, {a["state"] for a in self.real.drill_audit()})
+
+    def test_a_store_that_cannot_be_drilled_pages_and_the_age_of_its_last_pass_is_reported_in_hours(self):
+        self.real.nightly_drill()
+        self.lose("giststore")
+        self.clock.tick(30 * 3600)
+        r = self.real.nightly_drill()
+        self.assertEqual((False, ["giststore"], [], []), (r["ok"], r["failed"], r["overdue"], r["never"]))
+        self.assertEqual(30.0, r["oldest_age_h"])
+        by = {a["store"]: a for a in r["audit"]}
+        self.assertEqual((30.0, "ok", 0.0), (by["giststore"]["age_h"], by["giststore"]["state"], by["gemstore"]["age_h"]))
+        self.assertEqual(["giststore"], [p["store"] for p in self.pages])
+        self.assertIn("restore drill failed", self.pages[0]["reason"])
+
+    def test_past_the_limit_the_same_store_is_overdue_and_pages_once_not_twice(self):
+        self.real.nightly_drill()
+        self.lose("giststore")
+        self.clock.tick(40 * 3600)
+        r = self.real.nightly_drill()
+        self.assertEqual((["giststore"], ["giststore"], 40.0), (r["failed"], r["overdue"], r["oldest_age_h"]))
+        self.assertEqual(1, len(self.pages))
+
+    def test_a_store_never_drilled_gives_no_age_and_is_named(self):
+        self.lose("giststore")
+        r = self.real.nightly_drill()
+        self.assertEqual((False, ["giststore"], ["giststore"]), (r["ok"], r["failed"], r["never"]))
+        self.assertIsNone(r["oldest_age_h"])
+        self.assertEqual(["giststore"], [p["store"] for p in self.pages])
+
+    def test_a_drill_that_fails_its_checks_pages_and_does_not_count_as_a_pass(self):
+        orig = self.real.restore_drill
+        self.real.restore_drill = lambda path, scratch: dict(orig(path, scratch), ok=False, reasons=["integrity"]) if "gemstore" in str(path) else orig(path, scratch)
+        r = self.real.nightly_drill()
+        self.assertEqual(["gemstore"], r["failed"])
+        self.assertIn("integrity", [d for d in r["drills"] if d["store"] == "gemstore"][0]["reason"])
+
+    def test_only_the_newest_snapshots_stay_and_older_ones_are_moved_not_deleted(self):
+        for _ in range(5):
+            self.real.nightly_drill(keep=3)
+            self.clock.tick(3600)
+        self.assertEqual(3, len(self.real.manifests("gemstore")))
+        self.assertEqual(2 * 2, len(list((self.park / "gemstore").glob("*"))), "two parked snapshots with their manifests")
+        self.assertEqual(40, stores.count(self.conn), "the live store was only read")
+
+    def test_the_scratch_copies_are_not_left_behind(self):
+        import unittest.mock as mock
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(tempfile, "tempdir", tmp):
+                self.real.nightly_drill()
+            self.assertEqual([], list(Path(tmp).iterdir()))
+
+    def test_one_run_is_one_chain_and_logs_one_nightly_row(self):
+        r = self.real.nightly_drill()
+        rows = stores.query(self.ac, limit=500)
+        mine = [x for x in rows if x["corr"] == r["corr"]]
+        self.assertEqual(1, len([x for x in mine if x["kind"] == "nightly-drill"]))
+        self.assertEqual(6, len([x for x in mine if x["kind"] == "restore-drill"]))
+        self.assertEqual(6, len([x for x in mine if x["kind"] == "snapshot"]))
+        self.assertIn("oldest_age_h=0.0", [x for x in mine if x["kind"] == "nightly-drill"][0]["meta"]["detail"])
+
+    def test_the_runner_prints_one_line_and_exits_zero_when_every_store_passed(self):
+        import io
+        import contextlib
+        from swarmdb import nightly as N
+        self.ac.close()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = N.main(["--base", str(self.base), "--snaps", str(self.snaps), "--park", str(self.park), "--quarantine", str(self.quar)])
+        self.assertEqual(0, rc)
+        self.assertRegex(out.getvalue().strip(), r"^drill-age oldest=0\.\d+h stores=6 failed=0 overdue=0 never=0 ok$")      # the real clock: a slow disk makes it a few hundredths of an hour
+
+    def test_the_runner_exits_one_and_names_the_trouble_when_a_store_failed(self):
+        import io
+        import contextlib
+        from swarmdb import nightly as N
+        self.ac.close()
+        self.lose("giststore")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = N.main(["--base", str(self.base), "--snaps", str(self.snaps), "--park", str(self.park), "--quarantine", str(self.quar), "--max-age-hours", "1"])
+        self.assertEqual(1, rc)
+        self.assertEqual("drill-age oldest=none stores=6 failed=1 overdue=0 never=1 NOT-OK", out.getvalue().strip())
+
+    def test_a_usage_error_is_exit_two(self):
+        import contextlib
+        import io
+        from swarmdb import nightly as N
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(2, N.main(["--base", "x"]))
+
+
 class PruneRememberwhen(Base):
     HOUR = 3600
 

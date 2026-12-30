@@ -12,6 +12,7 @@ store is QUARANTINED (moved), and every step is an event in the action log.
     w.heal("gemstore")                      # corrupt -> quarantine -> restore the newest VERIFIED snapshot -> verify
     w.size_audit()                          # per-store byte caps (db + wal), warn before over
     w.drill_audit()                         # when did a restore drill last PASS per store; overdue or never is reported
+    w.nightly_drill()                       # the nightly run: snapshot + restore drill per store, then the drill age in hours; pages on trouble
     w.schema_audit(registry)                # live schema version vs the code and the registry entry
     w.prune_rememberwhen()                  # the decaying store's floor prune and hard cap
     w.vocabulary_audit()                    # the region vocabulary lives in the gemstore as data (the dispenser seeds it)
@@ -24,6 +25,7 @@ import json
 import os
 import shutil
 import sqlite3
+import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -481,6 +483,44 @@ class DBWarden:
         bad = [x for x in out if x["state"] != "ok"]
         self._say("drill-audit", None, len(bad), not bad, f"{len(bad)} of {len(out)} stores not drilled within {limit}s")
         return out
+
+    @_chained
+    def nightly_drill(self, keep=3, max_age_s=None):
+        """The nightly run: per store take a verified snapshot, restore it into a throwaway scratch folder and prove it (restore_drill),
+        park snapshots beyond `keep` (moved, never deleted), then audit the drill age. A store whose snapshot or drill fails, or that is
+        still overdue or never drilled afterwards, PAGES with its reason. The live stores are only read (the backup API).
+        -> {'corr', 'drills': [{'store', 'ok', 'reason', 'ms'}], 'audit': [... + 'age_h'], 'oldest_age_h', 'failed', 'overdue', 'never', 'ok', 'ms'}
+        oldest_age_h = hours since the OLDEST store's last passing drill (None while any store has never passed)."""
+        t0, drills, failed = time.perf_counter(), [], []
+        for store in self.spec["stores"]:
+            t1 = time.perf_counter()
+            try:
+                man = self.snapshot(store)
+                with tempfile.TemporaryDirectory(prefix="swarmdb-drill-") as scratch:
+                    res = self.restore_drill(man["path"], scratch)
+                ok, why = bool(res["ok"]), ",".join(res["reasons"])
+                self.rotate_snapshots(store, keep=keep)
+            except Exception as e:                                   # a store that cannot be snapshotted is a failed drill, not a crash
+                ok, why = False, f"{type(e).__name__}: {str(e)[:80]}"
+            drills.append({"store": store, "ok": ok, "reason": why, "ms": _ms(t1)})
+            if not ok:
+                failed.append(store)
+                self._page(store, "restore drill failed: " + why)
+        audit = self.drill_audit(max_age_s)
+        now = int(self.clock())
+        for row in audit:
+            row["age_h"] = None if row["age_s"] is None else round(row["age_s"] / 3600.0, 2)
+            if row["state"] != "ok" and row["store"] not in failed:
+                self._page(row["store"], f"restore drill {row['state']}")
+        overdue = [r["store"] for r in audit if r["state"] == "overdue"]
+        never = [r["store"] for r in audit if r["state"] == "never"]
+        ages = [r["age_s"] for r in audit if r["age_s"] is not None]
+        oldest = None if never or not ages else round(max(ages) / 3600.0, 2)
+        rep = {"corr": self._corr, "drills": drills, "audit": audit, "oldest_age_h": oldest, "failed": failed, "overdue": overdue, "never": never,
+               "ok": not failed and not overdue and not never, "ms": _ms(t0)}
+        self._say("nightly-drill", None, len(drills), rep["ok"],
+                  f"stores={len(drills)} failed={len(failed)} overdue={len(overdue)} never={len(never)} oldest_age_h={oldest} {rep['ms']}ms")
+        return rep
 
     # ---- size caps ----
     @_chained
