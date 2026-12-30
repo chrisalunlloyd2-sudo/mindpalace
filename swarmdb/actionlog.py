@@ -6,6 +6,8 @@ A correlation id ties together everything one call caused: a dispense, the depos
 one `corr`; an action with no chain of its own gets its own id as the corr, so no action is ever without one."""
 import itertools
 import json
+import sys
+import threading
 import time
 import uuid
 
@@ -59,11 +61,90 @@ class ActionLog:
 
 
 class StoreSink:
-    """Sink that appends each action to the actionstore through the 'actionlog' write token."""
+    """Sink that appends each action to the actionstore through the 'actionlog' write token.
+    `lock` (optional) is held for every write, so a writer that shares the connection (the outbox drain) cannot interleave with it."""
 
-    def __init__(self, conn):
+    def __init__(self, conn, lock=None):
         from . import stores
         self.conn, self._stores, self.token = conn, stores, stores.grant_write("actionlog")
+        self.lock = lock if lock is not None else threading.RLock()
 
     def __call__(self, rec):
-        self._stores.put(self.conn, "actionstore", rec, self.token)
+        with self.lock:
+            self._stores.put(self.conn, "actionstore", rec, self.token)
+
+    def many(self, recs):
+        """All the records in ONE transaction (one commit, one fsync, synchronous still FULL). All or nothing."""
+        with self.lock:
+            return self._stores.put_many(self.conn, "actionstore", list(recs), self.token)
+
+
+class GroupSink:
+    """Group commit for the action log: callers that arrive while a commit is running share the NEXT commit.
+
+    A call returns only after its own record is committed, so nothing is promised that is not on disk and durability is not traded
+    (the commit is the store's own FULL one). The first caller with no commit running becomes the leader: it takes up to `max_batch`
+    waiting records, writes them in one transaction and wakes their callers; one leader at a time, so writers to the actionstore
+    connection are serialised. A batch that fails as a whole is retried record by record, so one bad record fails only its own caller.
+    A caller whose record is committed never waits on a later batch."""
+
+    def __init__(self, sink, max_batch=200):
+        self.sink, self.max_batch = sink, max(1, int(max_batch))
+        self._cv = threading.Condition()
+        self._q, self._leading = [], False
+        self.commits = self.rows = self.fallbacks = self.biggest = 0
+
+    def _write(self, batch):
+        recs = [b["rec"] for b in batch]
+        try:
+            if len(recs) > 1 and hasattr(self.sink, "many"):
+                self.sink.many(recs)
+            else:
+                for b in batch:
+                    self.sink(b["rec"])
+            self.commits += 1
+            self.rows += len(recs)
+            self.biggest = max(self.biggest, len(recs))
+            return
+        except Exception:
+            if len(batch) == 1:
+                batch[0]["err"] = sys.exc_info()[1]
+                return
+        self.fallbacks += 1
+        for b in batch:
+            try:
+                self.sink(b["rec"])
+                self.commits += 1
+                self.rows += 1
+            except Exception as e:
+                b["err"] = e
+
+    def __call__(self, rec):
+        item = {"rec": rec, "done": False, "err": None}
+        cv = self._cv
+        cv.acquire()
+        try:
+            self._q.append(item)
+            while not item["done"]:
+                if self._leading:
+                    cv.wait()
+                    continue
+                self._leading = True
+                batch, self._q = self._q[:self.max_batch], self._q[self.max_batch:]
+                cv.release()
+                try:
+                    try:
+                        self._write(batch)
+                    except BaseException as e:        # an interrupt must still free the waiting callers
+                        for b in batch:
+                            b["err"] = b["err"] or e
+                finally:
+                    cv.acquire()
+                self._leading = False
+                for b in batch:
+                    b["done"] = True
+                cv.notify_all()
+        finally:
+            cv.release()
+        if item["err"] is not None:
+            raise item["err"]

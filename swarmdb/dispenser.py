@@ -12,6 +12,7 @@ deposit and denial is logged with who, regions, count and store.
 import json
 import math
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -50,11 +51,17 @@ def tokens_of(text, chars_per_token):
 
 
 class Dispenser:
-    def __init__(self, base, roster=None, config=None, clock=time.time, log_sink=None, registry=None, outbox=None):
+    def __init__(self, base, roster=None, config=None, clock=time.time, log_sink=None, registry=None, outbox=None, group_commit=None):
         """outbox: a deposit's log row rides the deposit's own transaction (stores.py, "the action-log outbox") and is drained to the
-        actionstore in batches. Default on when the log goes to the actionstore (no log_sink given), off with a custom sink."""
+        actionstore in batches. Default on when the log goes to the actionstore (no log_sink given), off with a custom sink.
+        group_commit: the rows that have no write to ride on (dispenses, denials, maintenance) are committed by whichever caller is first,
+        together with the rows of every caller that arrived meanwhile (actionlog.GroupSink); a call returns only once its row is committed.
+        Same default as outbox."""
         self.base, self.roster, self.cfg, self.clock = Path(base), roster, config or load_config(), clock
         self.outbox = (log_sink is None) if outbox is None else bool(outbox)
+        self.group_commit = (log_sink is None) if group_commit is None else bool(group_commit)
+        self._alock = threading.RLock()                  # one writer at a time on the actionstore connection: group leader and outbox drain
+        self._connlock = threading.RLock()               # two first uses of a store must not open it twice (the lost connection is never closed)
         self._pending, self._drained_at, self.drain_failures = {}, {}, 0
         self.registry = registry
         self.spec = stores.load_spec() if registry is None else registry_mod.bind(stores.load_spec(), registry)
@@ -64,16 +71,20 @@ class Dispenser:
         self.codes, self._infra = stores.vocabulary()
         self._recs = {r["regions"][0]: r for r in schema.load_vocabulary()[1]}
         if log_sink is None:
-            log_sink = actionlog.StoreSink(self._conn("actionstore"))
+            log_sink = actionlog.StoreSink(self._conn("actionstore"), self._alock)
+        self.group = None
+        if self.group_commit and hasattr(log_sink, "many"):
+            self.group = log_sink = actionlog.GroupSink(log_sink, int(self.cfg.get("group_commit_rows", self.spec["batch_max"])))
         self.log = actionlog.ActionLog(log_sink, self._infra, clock)
 
     def _conn(self, store):
-        if store not in self._conns:
-            conn = self._conns[store] = stores.connect(store, self.base, spec=self.spec)
-            if self.outbox and store != "actionstore":
-                stores.ensure_outbox(conn)
-                self.flush_log(store)                           # rows a run that stopped suddenly left behind
-        return self._conns[store]
+        with self._connlock:
+            if store not in self._conns:
+                conn = self._conns[store] = stores.connect(store, self.base, spec=self.spec)
+                if self.outbox and store != "actionstore":
+                    stores.ensure_outbox(conn)
+                    self.flush_log(store)                       # rows a run that stopped suddenly left behind
+            return self._conns[store]
 
     def close(self):
         self.flush_log()
@@ -90,9 +101,10 @@ class Dispenser:
         moved, names = 0, [store] if store else [s for s in self._conns if s != "actionstore"]
         for s in names:
             try:
-                conn, size = self._conns[s], int(self.spec["batch_max"])
+                conn, size, target = self._conns[s], int(self.spec["batch_max"]), self._conn("actionstore")     # opened BEFORE the writer lock is taken
                 for _ in range(-(-stores.outbox_pending(conn) // size)):          # as many batches as were waiting: a drain that removes nothing cannot loop forever
-                    moved += stores.outbox_drain(conn, s, self._conn("actionstore"), self._log_token)
+                    with self._alock:
+                        moved += stores.outbox_drain(conn, s, target, self._log_token)
             except Exception:
                 self.drain_failures += 1
             self._pending[s], self._drained_at[s] = 0, self.clock()
