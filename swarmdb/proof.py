@@ -94,6 +94,7 @@ def cmd_packet(a):
         out.setdefault("by_budget", []).append({"budget": b, "records": len(pkt), "tokens": pkt.tokens, "bodies": sum(i["body"] for i in pkt.items)})
     pkt = disp.dispense(asker, context="smoother filter")
     out["sample_packet"] = pkt.text.splitlines()[:6]
+    disp.flush_log()
     out["actions_logged"] = stores.count(disp._conn("actionstore"))
     disp.close()
     print(json.dumps(out, indent=1))

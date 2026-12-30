@@ -54,6 +54,7 @@ class Base(unittest.TestCase):
         stores.put(self.d._conn(store), store, r, self.d.token)
 
     def actions(self):
+        self.d.flush_log()                                              # a deposit's log row waits in its own store file until it is drained
         return stores.query(self.d._conn("actionstore"), limit=500, order="ts")
 
 
@@ -294,6 +295,166 @@ class EveryDoorIsLogged(Base):
         row = self.actions()[0]
         self.assertEqual([], schema.validate_record({k: v for k, v in row.items() if v is not None}, store="actionstore"))
         self.assertIsNone(row["weight"])
+
+
+class Outbox(unittest.TestCase):
+    """Row 197: a deposit's action-log row rides the deposit's own commit (one fsync, FULL kept) and reaches the actionstore in batches."""
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        lib.copy_stores(self._td.name)
+        self.now = [NOW]
+        self.made = []
+
+    def disp(self, **cfg):
+        d = D.Dispenser(self._td.name, roster=ROSTER, config=dict(D.load_config(), **cfg), clock=lambda: self.now[0])
+        self.made.append(d)
+        self.addCleanup(lambda: None if not d._conns else d.close())
+        return d
+
+    def rec(self, rid, regions=("smoother",)):
+        return {"id": rid, "regions": list(regions), "weight": 0.5, "body": "b " + rid}
+
+    def pending(self, d, store="giststore"):
+        return stores.outbox_pending(d._conn(store))
+
+    def logged(self, d, kind="deposit"):
+        return [r for r in stores.query(d._conn("actionstore"), limit=500, order="ts") if r["kind"] == kind]
+
+    def test_the_log_row_is_in_the_deposits_own_file_until_it_is_drained(self):
+        d = self.disp()
+        d.deposit("agent-b", "giststore", self.rec("o1"))
+        self.assertEqual((1, 0), (self.pending(d), len(self.logged(d))))
+        self.assertEqual(1, stores.count(d._conn("giststore")))
+        self.assertEqual(1, d.flush_log())
+        row = self.logged(d)[0]
+        self.assertEqual((0, "agent-b", "giststore", 1, True, ["smoother"]), (self.pending(d), row["source"], row["meta"]["store"], row["meta"]["count"], row["meta"]["ok"], row["regions"]))
+
+    def test_the_row_and_the_deposit_commit_together_or_not_at_all(self):
+        d = self.disp()
+        c, tok = d._conn("giststore"), d.token
+        row = d.log.build("agent-b", "deposit", "giststore", ["smoother"], 1, True, "x1", "c1")
+        stores.put(c, "giststore", dict(self.rec("x1"), source="agent-b", ts=NOW, corr="c1"), tok, after=lambda cc: stores.outbox_put(cc, row))
+        with self.assertRaises(stores.DuplicateId):                      # the outbox row's id is taken: the second deposit must not land either
+            stores.put(c, "giststore", dict(self.rec("x2"), source="agent-b", ts=NOW, corr="c1"), tok, after=lambda cc: stores.outbox_put(cc, row))
+        self.assertEqual((1, 1), (stores.count(c), stores.outbox_pending(c)))
+        self.assertEqual([], [r for r in stores.query(c, limit=10) if r["id"] == "x2"])
+
+    def test_a_failed_deposit_leaves_no_outbox_row_and_logs_its_failure_directly(self):
+        d = self.disp()
+        d.deposit("agent-b", "giststore", self.rec("same"))
+        with self.assertRaises(stores.DuplicateId):
+            d.deposit("agent-b", "giststore", self.rec("same"))
+        self.assertEqual(1, self.pending(d))
+        failed = [r for r in self.logged(d) if not r["meta"]["ok"]]
+        self.assertEqual(["DuplicateId"], [r["meta"]["detail"] for r in failed])
+
+    def test_deposits_drain_after_the_configured_number_of_them(self):
+        d = self.disp(outbox_drain_rows=3)
+        for i in range(2):
+            d.deposit("agent-b", "giststore", self.rec(f"n{i}"))
+        self.assertEqual((2, 0), (self.pending(d), len(self.logged(d))))
+        d.deposit("agent-b", "giststore", self.rec("n2"))
+        self.assertEqual((0, 3), (self.pending(d), len(self.logged(d))))
+
+    def test_deposits_drain_after_the_configured_seconds(self):
+        d = self.disp(outbox_drain_rows=1000, outbox_drain_s=10)
+        d.deposit("agent-b", "giststore", self.rec("t0"))
+        self.now[0] += 9
+        d.deposit("agent-b", "giststore", self.rec("t1"))
+        self.assertEqual((2, 0), (self.pending(d), len(self.logged(d))))
+        self.now[0] += 1
+        d.deposit("agent-b", "giststore", self.rec("t2"))
+        self.assertEqual((0, 3), (self.pending(d), len(self.logged(d))))
+
+    def test_a_clean_close_drains_everything(self):
+        d = self.disp(outbox_drain_rows=1000)
+        d.deposit("agent-b", "giststore", self.rec("c1"))
+        d.deposit("agent-b", "gemstore", self.rec("c2"))
+        d.close()
+        d2 = self.disp()
+        self.assertEqual((0, 0, 2), (self.pending(d2), self.pending(d2, "gemstore"), len(self.logged(d2))))
+
+    def test_rows_a_stopped_run_left_behind_are_recovered_when_the_store_is_next_opened(self):
+        d = self.disp(outbox_drain_rows=1000)
+        d.deposit("agent-b", "giststore", self.rec("k1"))
+        d.deposit("agent-b", "giststore", self.rec("k2"))
+        for c in d._conns.values():                                     # a crash: no flush, the files are simply closed
+            c.close()
+        d._conns = {}
+        d2 = self.disp()
+        self.assertEqual(0, len(self.logged(d2)))
+        d2._conn("giststore")
+        self.assertEqual((0, 2), (self.pending(d2), len(self.logged(d2))))
+
+    def test_a_crash_between_the_two_commits_loses_nothing_and_writes_nothing_twice(self):
+        d = self.disp(outbox_drain_rows=1000)
+        d.deposit("agent-b", "giststore", self.rec("m1"))
+        d.deposit("agent-b", "giststore", self.rec("m2"))
+        c, ac = d._conn("giststore"), d._conn("actionstore")
+        rows = [__import__("json").loads(r["rec"]) for r in c.execute("SELECT rec FROM action_outbox ORDER BY rowid")]
+        stores.put_many(ac, "actionstore", rows[:1], d._log_token)      # the first commit happened, the second (the removal) did not
+        self.assertEqual((2, 1), (self.pending(d), len(self.logged(d))))
+        self.assertEqual(2, d.flush_log())
+        self.assertEqual((0, 2), (self.pending(d), len(self.logged(d))))
+        self.assertEqual(0, d.drain_failures)
+
+    def test_a_drain_is_one_commit_per_batch_of_up_to_batch_max(self):
+        import unittest.mock as mock
+        d = self.disp(outbox_drain_rows=10 ** 6)
+        c = d._conn("giststore")
+        c.execute("BEGIN IMMEDIATE")
+        for i in range(450):
+            stores.outbox_put(c, d.log.build("agent-b", "deposit", "giststore", ["smoother"], 1, True, f"b{i}", f"c{i}"))
+        c.execute("COMMIT")
+        with mock.patch.object(stores, "put_many", wraps=stores.put_many) as pm:
+            self.assertEqual(450, d.flush_log())
+        self.assertEqual([200, 200, 50], [len(call.args[2]) for call in pm.call_args_list])
+        self.assertEqual((0, 450), (self.pending(d), len(self.logged(d))))
+
+    def test_a_batch_is_never_larger_than_batch_max_even_when_asked(self):
+        d = self.disp(outbox_drain_rows=10 ** 6)
+        c = d._conn("giststore")
+        c.execute("BEGIN IMMEDIATE")
+        for i in range(230):
+            stores.outbox_put(c, d.log.build("agent-b", "deposit", "giststore", ["smoother"], 1, True, f"z{i}", f"c{i}"))
+        c.execute("COMMIT")
+        self.assertEqual(200, stores.outbox_drain(c, "giststore", d._conn("actionstore"), d._log_token, limit=500))
+        self.assertEqual(30, self.pending(d))
+
+    def test_a_batch_deposit_carries_one_row_for_the_whole_batch(self):
+        d = self.disp(outbox_drain_rows=1000)
+        d.deposit_many("agent-b", "giststore", [self.rec(f"q{i}") for i in range(3)])
+        self.assertEqual((3, 1, 0), (stores.count(d._conn("giststore")), self.pending(d), len(self.logged(d))))
+        d.flush_log()
+        row = self.logged(d)[0]
+        self.assertEqual((3, "batch of 3"), (row["meta"]["count"], row["meta"]["detail"]))
+
+    def test_durability_is_not_traded(self):
+        d = self.disp()
+        self.assertEqual(2, d._conn("giststore").execute("PRAGMA synchronous").fetchone()[0], "FULL")
+        self.assertEqual(2, d._conn("actionstore").execute("PRAGMA synchronous").fetchone()[0], "FULL")
+
+    def test_a_drain_that_fails_never_raises_and_keeps_the_rows(self):
+        import unittest.mock as mock
+        d = self.disp(outbox_drain_rows=1)
+        d._conn("giststore")
+        with mock.patch.object(stores, "outbox_drain", side_effect=OSError("disk")):
+            d.deposit("agent-b", "giststore", self.rec("f1"))
+        self.assertEqual((1, 1), (self.pending(d), d.drain_failures))
+        self.assertEqual(1, d.flush_log())
+        self.assertEqual(0, self.pending(d))
+
+    def test_a_custom_sink_keeps_the_old_path_and_adds_no_table(self):
+        sink = actionlog.ListSink()
+        d = D.Dispenser(self._td.name, roster=ROSTER, clock=lambda: NOW, log_sink=sink)
+        self.addCleanup(d.close)
+        d.deposit("agent-b", "giststore", self.rec("s1"))
+        self.assertEqual(1, len([r for r in sink.records if r["kind"] == "deposit"]), "the row went to the sink at once")
+        self.assertNotIn("action_outbox", stores.describe(d._conn("giststore"))["tables"])
+        self.assertEqual(0, stores.outbox_pending(d._conn("giststore")), "no table, nothing waiting, no error")
+        self.assertEqual(0, d.flush_log())
 
 
 class NoAgentWritesDirectly(unittest.TestCase):

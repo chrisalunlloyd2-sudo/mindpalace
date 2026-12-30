@@ -180,7 +180,7 @@ def put(conn, store, record, token, after=None, hold_sink=None, stats=None, thre
         raise DuplicateId(record["id"] if "script" not in str(dup) else str(dup)) from None
 
 
-def put_many(conn, store, records, token, hold_sink=None, stats=None, threshold_ms=None, corr=None):
+def put_many(conn, store, records, token, hold_sink=None, stats=None, threshold_ms=None, corr=None, after=None):
     """Insert up to `batch_max` records in ONE short transaction: one commit, so one fsync however many records, and durability
     is not traded for it (synchronous stays FULL). All or nothing: every record is validated before the write slot is taken,
     and a duplicate id rolls the whole batch back. Returns the number written."""
@@ -204,12 +204,61 @@ def put_many(conn, store, records, token, hold_sink=None, stats=None, threshold_
         with guard.txn(conn, token.holder, store, thr, sink, stats):
             for r, sc in zip(records, scripts):
                 _insert(conn, r, sc)
+            if after:
+                after(conn)
     except sqlite3.IntegrityError as e:
         dup = _duplicate(e, None)
         if dup is None:
             raise
         raise DuplicateId("an id in the batch already exists; nothing was written") from None
     return len(records)
+
+
+# ---- the action-log outbox: a log row written in the SAME transaction as the deposit it describes ----
+# The action log is a store of its own (its own file, cap and rotation), so a second commit per deposit costs a second fsync, and an
+# ATTACHed second file in one transaction does not help: in WAL mode each file commits (and syncs) on its own, and holding two write
+# slots at once made calls fail with "database is locked" in the measurement. The outbox is a small table in the deposit's OWN file:
+# one commit, one fsync, synchronous stays FULL, and the row exists if and only if the deposit committed. A drain later moves outbox
+# rows to the actionstore in batches (one commit per batch of up to batch_max rows) and then removes them from the outbox.
+OUTBOX = "action_outbox"
+
+
+def ensure_outbox(conn):
+    """Create the outbox table in a store file if it is not there (idempotent; a no-op without a write lock when it exists)."""
+    conn.execute(f"CREATE TABLE IF NOT EXISTS {OUTBOX}(id TEXT PRIMARY KEY, rec TEXT NOT NULL)")
+
+
+def outbox_put(conn, rec):
+    """Add one action-log record to the outbox. Call it inside the deposit's own transaction (the `after` hook of put)."""
+    conn.execute(f"INSERT INTO {OUTBOX}(id, rec) VALUES (?, ?)", (rec["id"], json.dumps(rec, sort_keys=True)))
+
+
+def outbox_pending(conn):
+    try:
+        return conn.execute(f"SELECT COUNT(*) FROM {OUTBOX}").fetchone()[0]
+    except sqlite3.OperationalError:
+        return 0                                                  # no outbox table yet: nothing is waiting
+
+
+def outbox_drain(conn, store, action_conn, token, limit=None, threshold_ms=None):
+    """Move up to `limit` (default batch_max) outbox rows of one store to the actionstore: ONE commit there, then ONE commit here that
+    removes them. The order is the crash-safety: a crash between the two leaves a row in both places, and the next drain finds its id
+    already in the actionstore and only removes the outbox copy. A row is never lost and never written twice. -> number moved."""
+    spec = load_spec()
+    limit = min(int(limit or spec["batch_max"]), int(spec["batch_max"]))
+    rows = conn.execute(f"SELECT id, rec FROM {OUTBOX} ORDER BY rowid LIMIT ?", (limit,)).fetchall()
+    if not rows:
+        return 0
+    recs = [json.loads(r["rec"]) for r in rows]
+    marks = ",".join("?" * len(recs))
+    have = {r[0] for r in action_conn.execute(f"SELECT id FROM records WHERE id IN ({marks})", [r["id"] for r in recs])}
+    fresh = [r for r in recs if r["id"] not in have]
+    if fresh:
+        put_many(action_conn, "actionstore", fresh, token)
+    thr = threshold_ms if threshold_ms is not None else spec["hold_threshold_ms"]
+    with guard.txn(conn, token.holder, store, thr):
+        conn.execute(f"DELETE FROM {OUTBOX} WHERE id IN ({marks})", [r["id"] for r in recs])
+    return len(recs)
 
 
 def put_chunks(conn, store, records, token, **kw):

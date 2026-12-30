@@ -32,7 +32,8 @@ class ActionLog:
         self.sink, self.infra, self.clock = sink, list(infra_regions), clock
         self.dropped = 0
 
-    def log(self, who, verb, store, regions=None, count=0, ok=True, detail=None, corr=None, extra=None):
+    def build(self, who, verb, store, regions=None, count=0, ok=True, detail=None, corr=None, extra=None):
+        """The action record, not yet written anywhere (the dispenser puts it in the deposit's own transaction)."""
         rid = "act:%d:%d:%s" % (int(self.clock()), next(_seq), uuid.uuid4().hex[:6])
         rec = {"id": rid, "ts": int(self.clock()),
                "regions": list(regions) if regions else list(self.infra), "source": who, "kind": verb, "corr": corr or rid,
@@ -41,6 +42,10 @@ class ActionLog:
             rec["meta"]["detail"] = str(detail)[:200]
         if extra:
             rec["meta"].update({k: v for k, v in extra.items() if k not in rec["meta"]})
+        return rec
+
+    def log(self, who, verb, store, regions=None, count=0, ok=True, detail=None, corr=None, extra=None):
+        rec = self.build(who, verb, store, regions, count, ok, detail, corr, extra)
         try:
             self.sink(rec)
         except Exception:

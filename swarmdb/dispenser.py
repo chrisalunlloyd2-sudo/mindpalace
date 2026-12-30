@@ -50,11 +50,16 @@ def tokens_of(text, chars_per_token):
 
 
 class Dispenser:
-    def __init__(self, base, roster=None, config=None, clock=time.time, log_sink=None, registry=None):
+    def __init__(self, base, roster=None, config=None, clock=time.time, log_sink=None, registry=None, outbox=None):
+        """outbox: a deposit's log row rides the deposit's own transaction (stores.py, "the action-log outbox") and is drained to the
+        actionstore in batches. Default on when the log goes to the actionstore (no log_sink given), off with a custom sink."""
         self.base, self.roster, self.cfg, self.clock = Path(base), roster, config or load_config(), clock
+        self.outbox = (log_sink is None) if outbox is None else bool(outbox)
+        self._pending, self._drained_at, self.drain_failures = {}, {}, 0
         self.registry = registry
         self.spec = stores.load_spec() if registry is None else registry_mod.bind(stores.load_spec(), registry)
         self.token = stores.grant_write("dispenser", self.spec)
+        self._log_token = stores.grant_write("actionlog", self.spec)
         self._conns = {}
         self.codes, self._infra = stores.vocabulary()
         self._recs = {r["regions"][0]: r for r in schema.load_vocabulary()[1]}
@@ -64,13 +69,42 @@ class Dispenser:
 
     def _conn(self, store):
         if store not in self._conns:
-            self._conns[store] = stores.connect(store, self.base, spec=self.spec)
+            conn = self._conns[store] = stores.connect(store, self.base, spec=self.spec)
+            if self.outbox and store != "actionstore":
+                stores.ensure_outbox(conn)
+                self.flush_log(store)                           # rows a run that stopped suddenly left behind
         return self._conns[store]
 
     def close(self):
+        self.flush_log()
         for c in self._conns.values():
             c.close()
         self._conns = {}
+
+    # ---- the outbox: deposit log rows travel with the deposit and reach the actionstore in batches ----
+    def flush_log(self, store=None):
+        """Drain the outbox of one store (or of every store this dispenser has open) to the actionstore. -> rows moved. Never raises:
+        a failed drain leaves the rows where they are (they are in the store's own file) and is counted in drain_failures."""
+        if not self.outbox:
+            return 0
+        moved, names = 0, [store] if store else [s for s in self._conns if s != "actionstore"]
+        for s in names:
+            try:
+                while True:
+                    n = stores.outbox_drain(self._conns[s], s, self._conn("actionstore"), self._log_token)
+                    moved += n
+                    if n < int(self.spec["batch_max"]):
+                        break
+            except Exception:
+                self.drain_failures += 1
+            self._pending[s], self._drained_at[s] = 0, self.clock()
+        return moved
+
+    def _note_deposit(self, store):
+        self._pending[store] = self._pending.get(store, 0) + 1
+        since = self.clock() - self._drained_at.setdefault(store, self.clock())
+        if self._pending[store] >= int(self.cfg["outbox_drain_rows"]) or since >= float(self.cfg["outbox_drain_s"]):
+            self.flush_log(store)
 
     # ---- context -> regions ----
     def context_regions(self, text):
@@ -101,12 +135,17 @@ class Dispenser:
         rec["source"] = who
         rec["corr"] = corr
         rec.setdefault("ts", int(self.clock()))
+        row = self.log.build(who, "deposit", store, rec.get("regions"), 1, True, rec.get("id"), corr) if self.outbox else None
         try:
-            stores.put(self._conn(store), store, rec, self.token, hold_sink=self.log.event)
+            stores.put(self._conn(store), store, rec, self.token, hold_sink=self.log.event,
+                       after=(lambda c: stores.outbox_put(c, row)) if row else None)
         except Exception as e:
             self.log.log(who, "deposit", store, regions or None, 0, False, type(e).__name__, corr)
             raise
-        self.log.log(who, "deposit", store, rec["regions"], 1, True, rec["id"], corr)
+        if row:
+            self._note_deposit(store)
+        else:
+            self.log.log(who, "deposit", store, rec["regions"], 1, True, rec["id"], corr)
         return rec
 
     def deposit_many(self, who, store, records, corr=None):
@@ -127,12 +166,17 @@ class Dispenser:
             rec = dict(r, source=who, corr=corr)
             rec.setdefault("ts", now)
             out.append(rec)
+        row = self.log.build(who, "deposit", store, regions or None, len(out), True, f"batch of {len(out)}", corr) if self.outbox else None
         try:
-            n = stores.put_many(self._conn(store), store, out, self.token, hold_sink=self.log.event, corr=corr)
+            n = stores.put_many(self._conn(store), store, out, self.token, hold_sink=self.log.event, corr=corr,
+                                after=(lambda c: stores.outbox_put(c, row)) if row else None)
         except Exception as e:
             self.log.log(who, "deposit", store, regions or None, 0, False, type(e).__name__, corr)
             raise
-        self.log.log(who, "deposit", store, regions or None, n, True, f"batch of {n}", corr)
+        if row:
+            self._note_deposit(store)
+        else:
+            self.log.log(who, "deposit", store, regions or None, n, True, f"batch of {n}", corr)
         return out
 
     # ---- the region vocabulary is data in the gemstore ----

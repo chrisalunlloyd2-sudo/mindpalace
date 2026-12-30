@@ -1,5 +1,6 @@
 {
   "schema_version": 1,
+  "outbox_note": "A deposit's action-log row is written in the deposit's own transaction (one commit) and drained to the actionstore after 50 deposits to that store or 10 seconds, in batches of up to 200 rows per commit; synchronous stays FULL everywhere. Picked 2026-12-29 from the measurement in the card.",
   "note": "Budget and packet size picked from measurements (proof sizes, 2026-12-29): a header is about 69 characters (17 tokens); top-5 = 236-276 tokens, top-10 = 323-361, top-20 = 496-533 with bodies on the top 3; the old 800 budget showed 36-37 headers, which is not a skim. Pick: at most 20 headers (max_items) inside a 600 token budget (11% slack over the largest top-20 packet). Body cap 160 characters (was 320), picked 2026-12-29: about 40 tokens, the lead sentence, and under the smallest measured record body (a 459-byte record minus about 200 bytes of id, day, region and index overhead); it keeps the 600 token budget and the 20 header cap as they are and shows 16 headers instead of 12 when every id is long. Edit this file, not the code.",
   "token_budget": 600,
   "chars_per_token": 4,
@@ -18,5 +19,7 @@
     "region"
   ],
   "max_items": 20,
+  "outbox_drain_rows": 50,
+  "outbox_drain_s": 10,
   "trace_ids": 50
 }
