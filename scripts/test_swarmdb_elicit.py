@@ -69,6 +69,7 @@ class Cells(unittest.TestCase):
         self.assertEqual((i, action), (0, "nudge"))
         self.assertAlmostEqual(d, d0)
         self.assertLess(E.rao(c.centres[0], NEAR), d0)
+        self.assertAlmostEqual(E.rao(c.centres[0], NEAR), d0 / 2, places=6)           # the second observation moves the centre half way
         self.assertAlmostEqual(sum(v * v for v in c.centres[0].values()), 1.0)
 
     def test_a_far_observation_splits_into_a_new_cell(self):
@@ -284,7 +285,8 @@ class Dense(unittest.TestCase):
         d0 = E.rao(c.centres[0], near)
         self.assertEqual(c.observe(near)[1], "nudge")
         self.assertLess(E.rao(c.centres[0], near), d0)
-        self.assertAlmostEqual(float(c.centres[0] @ c.centres[0]), 1.0)
+        self.assertAlmostEqual(E.rao(c.centres[0], near), d0 / 2, places=6)
+        self.assertAlmostEqual(float(c.centres[0].dot(c.centres[0])), 1.0)
 
     def test_the_matrix_grows_past_its_first_allocation(self):
         c = E.DenseCells(0.01, 0.02, 64)
