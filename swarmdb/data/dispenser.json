@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
-  "note": "Budget and packet size picked from measurements (proof sizes, 2026-12-29): a header is about 69 characters (17 tokens); top-5 = 236-276 tokens, top-10 = 323-361, top-20 = 496-533 with bodies on the top 3; the old 800 budget showed 36-37 headers, which is not a skim. Pick: at most 20 headers (max_items) inside a 600 token budget (11% slack over the largest top-20 packet). Edit this file, not the code.",
+  "note": "Budget and packet size picked from measurements (proof sizes, 2026-12-29): a header is about 69 characters (17 tokens); top-5 = 236-276 tokens, top-10 = 323-361, top-20 = 496-533 with bodies on the top 3; the old 800 budget showed 36-37 headers, which is not a skim. Pick: at most 20 headers (max_items) inside a 600 token budget (11% slack over the largest top-20 packet). Body cap 160 characters (was 320), picked 2026-12-29: about 40 tokens, the lead sentence, and under the smallest measured record body (a 459-byte record minus about 200 bytes of id, day, region and index overhead); it keeps the 600 token budget and the 20 header cap as they are and shows 16 headers instead of 12 when every id is long. Edit this file, not the code.",
   "token_budget": 600,
   "chars_per_token": 4,
   "min_budget_tokens": 40,
   "top_bodies": 3,
-  "body_max_chars": 320,
+  "body_max_chars": 160,
   "recency_half_life_s": 604800,
   "default_weight": 0.5,
   "candidates_per_store": 100,

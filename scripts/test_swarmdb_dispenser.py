@@ -179,7 +179,7 @@ class BoundedPacket(Base):
         self.assertEqual(len(pkt), len(heads))
         self.assertEqual(3, len(bodies))
         self.assertEqual([True, True, True] + [False] * (len(pkt) - 3), [i["body"] for i in pkt.items])
-        self.assertTrue(all(len(b.strip()) <= 320 for b in bodies))
+        self.assertTrue(all(len(b.strip()) <= D.load_config()["body_max_chars"] for b in bodies))
 
     def test_every_budget_is_respected_from_the_minimum_up(self):
         for budget in (40, 60, 100, 200, 400, 800, 1600, 5000):
@@ -471,7 +471,7 @@ class ItemLimit(Base):
 class Skimmable(Base):
     """Backlog improvement (ii): an agent skims the headers and reads a body only when a header earns it, so a header-only scan has to
     be enough to identify and rank every record, cost a fraction of the budget, and be impossible to forge from a body.
-    Measured on the shipped config (600 tokens, 20 headers, 3 bodies of up to 320 characters)."""
+    Measured on the shipped config (600 tokens, 20 headers, 3 bodies of up to 160 characters)."""
 
     HEADER = re.compile(r"^\[(?P<store>\w+)\] (?P<id>\S+) \| (?P<day>\d{4}-\d\d-\d\d) \| (?P<regions>[a-z0-9+-]+) \| (?P<w>w\d\.\d\d|w-) \| (?P<source>\S+) \| s(?P<score>\d\.\d{3})$")
 
@@ -514,13 +514,13 @@ class Skimmable(Base):
         self.assertLessEqual(max(len(h) for h in self.heads(pkt)), 80, "a typical header is one short line")
 
     def test_the_worst_case_header_is_still_one_line_and_the_cost_of_bodies_is_known(self):
-        """Measured 2026-12-29: 12 of 60 shown, headers 323 of 600 tokens (54 percent), 3 bodies 244 tokens (41 percent). A body cap of 160 shows 16; not changed here."""
+        """Measured 2026-12-29 at a body cap of 320: 12 of 60 shown, headers 323 of 600 tokens (54 percent), 3 bodies 244 tokens (41 percent). The shipped cap of 160 shows 16 of 60: headers 431 of 600 tokens (72 percent), 3 bodies 120, whole packet 583 of 600."""
         self.seed_worst()
         pkt = self.packet()
         heads = self.heads(pkt)
         self.assertLessEqual(max(len(h) for h in heads), 110)
-        self.assertLessEqual(self.scan_tokens(pkt), 0.6 * pkt.budget)
-        self.assertGreaterEqual(len(heads), 12, "at the body cap the packet still shows at least a dozen records")
+        self.assertLessEqual(self.scan_tokens(pkt), 0.75 * pkt.budget)
+        self.assertGreaterEqual(len(heads), 16, "at the body cap the packet still shows sixteen records")
         self.assertLessEqual(pkt.tokens, pkt.budget)
 
     def test_every_line_can_be_skipped_or_read_by_its_first_characters(self):
