@@ -2318,6 +2318,38 @@ public final class SimsHardening100 {
             } catch (Exception e) { return false; }
         }));
 
+        cs.add(new Case("labs.runnerDeterministicAndCapped", () -> {
+            // LAB-0: same seed -> byte-identical trace; caps stop a runaway;
+            // store layout labs/<id>/runs/<n>/{trace.jsonl,metrics.json}.
+            try {
+                java.nio.file.Path root = java.nio.file.Files.createTempDirectory("mp-lab-0");
+                com.mindpalace.labs.LabRunner r = new com.mindpalace.labs.LabRunner(root);
+                com.mindpalace.labs.LabRunner.Scenario sc = (seed, emit) -> {
+                    for (int i = 0; i < 5; i++) emit.event("tick", "seed=" + seed + " i=" + i);
+                };
+                java.util.Map<String, Object> m1 = r.run("net-loss", "demo", 42L, sc,
+                    com.mindpalace.labs.LabRunner.Caps.defaults());
+                java.util.Map<String, Object> m2 = r.run("net-loss", "demo", 42L, sc,
+                    com.mindpalace.labs.LabRunner.Caps.defaults());
+                String t1 = java.nio.file.Files.readString(root.resolve("net-loss/runs/1/trace.jsonl"));
+                String t2 = java.nio.file.Files.readString(root.resolve("net-loss/runs/2/trace.jsonl"));
+                boolean same = t1.equals(t2) && t1.lines().count() == 5;
+                boolean runNo = ((Number) m1.get("run")).intValue() == 1
+                    && ((Number) m2.get("run")).intValue() == 2;
+                boolean metricsFile = java.nio.file.Files.isRegularFile(
+                    root.resolve("net-loss/runs/1/metrics.json"));
+                com.mindpalace.labs.LabRunner.Caps tiny =
+                    new com.mindpalace.labs.LabRunner.Caps(3, 4096, 2000);
+                com.mindpalace.labs.LabRunner.Scenario flood = (seed, emit) -> {
+                    for (int i = 0; i < 1000; i++) emit.event("tick", "x");
+                };
+                java.util.Map<String, Object> m3 = r.run("net-loss", "flood", 1L, flood, tiny);
+                boolean capped = Boolean.TRUE.equals(m3.get("capped"))
+                    && ((Number) m3.get("events")).intValue() == 3;
+                return same && runNo && metricsFile && capped;
+            } catch (Exception e) { return false; }
+        }));
+
         return cs;
     }
 }
