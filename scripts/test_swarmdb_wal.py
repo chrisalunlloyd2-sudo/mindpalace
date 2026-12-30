@@ -126,7 +126,9 @@ class WritersQueueForAtMostTheBusyTimeout(Base):
             th.join(30)
         self.assertTrue(held, "the error came while the holder still held the slot, so it is the timeout's")
         self.assertIn("locked", str(cm.exception))
-        self.assertTrue(250 <= waited < 3000, f"waited {waited:.0f} ms against a 300 ms timeout (the holder never lets go during the wait)")
+        # "not forever" is the held check above (the error came before the 10 s watchdog let the holder go); the wall-clock bound only has to
+        # sit under that watchdog, because a host stall of 4 s was seen between the timeout firing and the error being returned
+        self.assertTrue(250 <= waited < 8000, f"waited {waited:.0f} ms against a 300 ms timeout (the holder never lets go during the wait)")
         self.assertEqual(1, len(st.errors))
         self.assertEqual(0, stores.count(self.conn()), "the refused write left nothing behind")
 
