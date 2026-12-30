@@ -844,6 +844,17 @@ class NightlyDrill(Base):
         self.assertEqual((["giststore"], ["giststore"], 40.0), (r["failed"], r["overdue"], r["oldest_age_h"]))
         self.assertEqual(1, len(self.pages))
 
+    def test_a_run_that_leaves_every_store_overdue_is_not_ok_and_pages_each(self):
+        r = self.real.nightly_drill(max_age_s=-1)                      # every drill passes, and every pass is already older than the limit
+        self.assertEqual(([], 6, False), (r["failed"], len(r["overdue"]), r["ok"]))
+        self.assertEqual(6, len(self.pages))
+        self.assertTrue(all("overdue" in p["reason"] for p in self.pages))
+
+    def test_a_run_whose_passes_cannot_be_read_back_is_not_ok(self):
+        r = self.w.nightly_drill()                                      # this warden logs to a list, not to the action store the audit reads
+        self.assertEqual(([], 6, None, False), (r["failed"], len(r["never"]), r["oldest_age_h"], r["ok"]))
+        self.assertEqual(6, len([x for x in self.sink.records if x["kind"] == "page"]))
+
     def test_a_store_never_drilled_gives_no_age_and_is_named(self):
         self.lose("giststore")
         r = self.real.nightly_drill()
