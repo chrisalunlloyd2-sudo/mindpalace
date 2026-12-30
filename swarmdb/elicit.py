@@ -20,6 +20,7 @@ import hashlib
 import json
 import math
 import re
+import threading
 from pathlib import Path
 
 from . import usesuccess as US
@@ -201,6 +202,87 @@ class RefusalLedger:
         if shape in held:
             return {"state": HIT, "allowed": False, "held": len(held), "why": "this shape already failed here"}
         return {"state": CLEAR, "allowed": True, "held": len(held), "why": "consulted, nothing matched"}
+
+
+class LiveRefusal:
+    """A READ-ONLY link from the refusal gate to a ledger of past mistakes that lives outside this package.
+
+    `ask(shape)` is the one question that ledger answers: it returns {state, allowed, held} in the same three states as RefusalLedger.
+    `held()` (optional) says how many entries the ledger holds right now, or None when that cannot be known.
+
+    What reaches the gate, and why:
+      hit          the ledger says this shape already failed (state hit AND allowed False): refuse.
+      clear        the ledger was consulted, holds entries and nothing matched.
+      unavailable  everything else, and the gate FAILS OPEN: the ledger raised, did not answer within `timeout_s`, answered with
+                   something that is not a mapping, holds nothing (a clear from an empty ledger would mean nothing), or said hit
+                   without refusing. A broken or missing ledger therefore never blocks work and is never mistaken for a clear.
+
+    Read-only: nothing here writes to that ledger. record_failure() keeps the shapes that failed IN THIS RUN in memory, so a
+    mistake made a minute ago is refused before the ledger's owner has filed it; they are not persisted, and the number of
+    writes this link declined to make is counted in `skipped_writes`. The reply's free text is never passed on: only state,
+    allowed and the count of entries held."""
+
+    def __init__(self, ask, held=None, timeout_s=None):
+        self.ask, self.held_fn, self.timeout_s = ask, held, timeout_s
+        self.seen = {}
+        self.calls = self.errors = self.timeouts = self.skipped_writes = 0
+
+    @classmethod
+    def from_ledgers(cls, module, platform="powershell", timeout_s=None):
+        """Bind to a module that exposes nmmt(command, platform) -> reply and status() -> {"NMMT": {"held": n}} (the owner's own adapter).
+        The shape is passed to it as the command text."""
+        def held():
+            return ((module.status() or {}).get("NMMT") or {}).get("held")
+        return cls(lambda shape: module.nmmt(shape, platform), held, timeout_s)
+
+    def record_failure(self, shape):
+        self.skipped_writes += 1
+        self.seen[shape] = self.seen.get(shape, 0) + 1
+
+    def _call(self, fn, *args):
+        if not self.timeout_s:
+            return fn(*args)
+        box = {}
+
+        def run():
+            try:
+                box["r"] = fn(*args)
+            except BaseException as e:  # a worker thread must hand every outcome back, not die silently
+                box["e"] = e
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        t.join(self.timeout_s)
+        if t.is_alive():
+            self.timeouts += 1
+            raise TimeoutError("the ledger did not answer in %s s" % self.timeout_s)
+        if "e" in box:
+            raise box["e"]
+        return box["r"]
+
+    def _open(self, why, held=None):
+        return {"state": UNAVAILABLE, "allowed": True, "held": held, "why": why}
+
+    def check(self, shape):
+        self.calls += 1
+        if shape in self.seen:
+            return {"state": HIT, "allowed": False, "held": len(self.seen), "why": "this shape failed earlier in this run"}
+        try:
+            held = self._call(self.held_fn) if self.held_fn else None
+            if self.held_fn and not held:
+                return self._open("the ledger holds nothing or cannot be counted: a clear would mean nothing, so the gate fails open", held)
+            reply = self._call(self.ask, shape)
+        except Exception as e:
+            self.errors += 1
+            return self._open("the ledger could not be asked (%s): the gate fails open" % type(e).__name__)
+        if not isinstance(reply, dict):
+            self.errors += 1
+            return self._open("the ledger's answer was not a mapping: the gate fails open")
+        n = reply.get("held") if reply.get("held") else held
+        if reply.get("state") == HIT and reply.get("allowed") is False:
+            return {"state": HIT, "allowed": False, "held": n, "why": "the ledger says this shape already failed"}
+        if reply.get("state") == CLEAR and n:
+            return {"state": CLEAR, "allowed": True, "held": n, "why": "consulted, nothing matched"}
+        return self._open("the ledger gave no usable answer: the gate fails open", n)
 
 
 class AdvisoryLedger:

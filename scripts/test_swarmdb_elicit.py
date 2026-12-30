@@ -5,8 +5,11 @@ Synthetic attempts only. Run with:  python -m unittest scripts.test_swarmdb_elic
 """
 import json
 import math
+import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -328,6 +331,166 @@ class Dense(unittest.TestCase):
         self.assertEqual(b.decide(vec, "x", "r")["cls"], E.POSITIVE)
         b.refusal.record_failure("bad")
         self.assertEqual(b.decide(vec, "bad", "r")["kind"], "refusal")
+
+
+class LiveLink(unittest.TestCase):
+    """Row 206: the refusal gate reads a ledger of past mistakes that lives outside this package. Read-only, and it fails open."""
+
+    def link(self, reply=None, held=5, exc=None, **kw):
+        self.asked = []
+
+        def ask(shape):
+            self.asked.append(shape)
+            if exc is not None:
+                raise exc
+            return reply
+        return E.LiveRefusal(ask, (lambda: held) if not isinstance(held, Exception) else self._raise(held), **kw)
+
+    @staticmethod
+    def _raise(e):
+        def f():
+            raise e
+        return f
+
+    def test_a_hit_that_refuses_is_a_hit_and_carries_the_count_held(self):
+        r = self.link({"state": "hit", "allowed": False, "held": 104}).check("x")
+        self.assertEqual(("hit", False, 104), (r["state"], r["allowed"], r["held"]))
+
+    def test_a_hit_that_does_not_refuse_is_not_a_refusal(self):
+        r = self.link({"state": "hit", "allowed": True, "held": 104}).check("x")
+        self.assertEqual(("unavailable", True), (r["state"], r["allowed"]))
+
+    def test_a_clear_counts_only_when_the_ledger_holds_something(self):
+        r = self.link({"state": "clear", "allowed": True, "held": 104}).check("x")
+        self.assertEqual(("clear", True, 104), (r["state"], r["allowed"], r["held"]))
+        self.assertEqual("clear", self.link({"state": "clear", "allowed": True}, held=7).check("x")["state"])   # the count may come from held()
+        self.assertEqual("unavailable", self.link({"state": "clear", "allowed": True}, held=None).check("x")["state"])
+
+    def test_without_a_count_a_clear_still_needs_the_reply_to_say_how_many_it_holds(self):
+        for reply, want in (({"state": "clear", "allowed": True}, "unavailable"), ({"state": "clear", "allowed": True, "held": 0}, "unavailable"),
+                            ({"state": "clear", "allowed": True, "held": 3}, "clear")):
+            self.assertEqual(want, E.LiveRefusal(lambda s, r=reply: r).check("x")["state"], reply)
+
+    def test_an_empty_ledger_fails_open_and_is_not_even_asked(self):
+        for held in (0, None):
+            lk = self.link({"state": "hit", "allowed": False, "held": 9}, held=held)
+            r = lk.check("x")
+            self.assertEqual(("unavailable", True), (r["state"], r["allowed"]))
+            self.assertEqual([], self.asked)
+
+    def test_a_ledger_that_cannot_be_counted_or_asked_fails_open_and_is_counted_as_an_error(self):
+        lk = self.link({"state": "hit", "allowed": False}, held=RuntimeError("boom"))
+        self.assertEqual(("unavailable", True), tuple(lk.check("x")[k] for k in ("state", "allowed")))
+        lk2 = self.link(exc=OSError("gone"))
+        r = lk2.check("x")
+        self.assertEqual(("unavailable", True, 1), (r["state"], r["allowed"], lk2.errors))
+        self.assertIn("OSError", r["why"])
+
+    def test_an_answer_that_is_not_a_mapping_fails_open(self):
+        for bad in (None, "hit", ["hit"], 3):
+            lk = self.link(bad)
+            self.assertEqual(("unavailable", True, 1), (lk.check("x")["state"], True, lk.errors), bad)
+
+    def test_an_unknown_state_fails_open(self):
+        self.assertEqual("unavailable", self.link({"state": "maybe", "allowed": False, "held": 3}).check("x")["state"])
+
+    def test_a_ledger_that_does_not_answer_in_time_fails_open_and_does_not_hold_the_caller(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def slow(shape):
+            release.wait(10)
+            return {"state": "hit", "allowed": False, "held": 1}
+        lk = E.LiveRefusal(slow, lambda: 5, timeout_s=0.05)
+        t0 = time.time()
+        r = lk.check("x")
+        self.assertLess(time.time() - t0, 2.0)
+        self.assertEqual(("unavailable", True, 1, 1), (r["state"], r["allowed"], lk.timeouts, lk.errors))
+
+    def test_nothing_is_ever_written_to_the_ledger_and_a_failure_is_refused_for_the_rest_of_the_run(self):
+        lk = self.link({"state": "clear", "allowed": True, "held": 5})
+        self.assertEqual("clear", lk.check("s")["state"])
+        lk.record_failure("s")
+        self.assertEqual(1, lk.skipped_writes)
+        before = len(self.asked)
+        r = lk.check("s")
+        self.assertEqual(("hit", False), (r["state"], r["allowed"]))
+        self.assertEqual(before, len(self.asked))                     # answered from this run's memory, the ledger was not asked again
+        self.assertEqual("clear", lk.check("other")["state"])
+        self.assertEqual(3, lk.calls)
+
+    def test_the_replys_free_text_and_lesson_do_not_travel(self):
+        reply = {"state": "hit", "allowed": False, "held": 9, "why": "SECRET-TEXT", "lesson": {"shape": "SECRET-TEXT", "workaround": "SECRET-TEXT"}}
+        r = self.link(reply).check("x")
+        self.assertEqual({"state", "allowed", "held", "why"}, set(r))
+        self.assertNotIn("SECRET-TEXT", json.dumps(r))
+
+    def test_it_binds_to_a_module_with_the_owners_own_adapter_and_passes_the_shape_as_the_command(self):
+        calls = []
+
+        class Mod:
+            @staticmethod
+            def nmmt(command, platform):
+                calls.append((command, platform))
+                return {"axiom": "NMMT", "state": "hit", "allowed": False, "held": 104}
+
+            @staticmethod
+            def status():
+                return {"NMCT": {"held": 1}, "NMMT": {"held": 104}}
+        r = E.LiveRefusal.from_ledgers(Mod, platform="posix").check("git push --force")
+        self.assertEqual([("git push --force", "posix")], calls)
+        self.assertEqual(("hit", 104), (r["state"], r["held"]))
+
+        class Broken:
+            @staticmethod
+            def status():
+                raise RuntimeError("no ledger")
+        self.assertEqual("unavailable", E.LiveRefusal.from_ledgers(Broken).check("x")["state"])
+
+    def test_the_arm_refuses_on_a_live_hit_and_decides_as_usual_when_the_ledger_is_down(self):
+        vec = E.featurize("alpha beta gamma delta")
+        down = E.ElicitedArm(0.2, 0.9, refusal=self.link(exc=OSError("gone")))
+        plain = E.ElicitedArm(0.2, 0.9)
+        for arm in (down, plain):
+            for k in range(3):
+                arm.learn(arm.decide(vec, "p%d" % k, "r"), True)
+        a, b = down.decide(vec, "new", "r"), plain.decide(vec, "new", "r")
+        self.assertEqual((b["call"], b["cls"], b["kind"]), (a["call"], a["cls"], a["kind"]))
+        live = E.ElicitedArm(0.2, 0.9, refusal=self.link({"state": "hit", "allowed": False, "held": 104}))
+        d = live.decide(vec, "known-bad", "r")
+        self.assertEqual(("fail", "refusal", E.NEGATIVE), (d["call"], d["kind"], d["cls"]))
+
+    def test_a_failure_the_arm_learns_is_remembered_without_touching_the_ledger(self):
+        lk = self.link({"state": "clear", "allowed": True, "held": 104})
+        arm = E.ElicitedArm(0.2, 0.9, refusal=lk)
+        vec = E.featurize("alpha beta gamma delta")
+        first = arm.decide(vec, "shape-1", "r")
+        arm.learn(first, False)
+        again = arm.decide(vec, "shape-1", "r")
+        self.assertEqual(("refusal", 1), (again["kind"], lk.skipped_writes))
+
+    def test_the_real_owner_adapter_when_one_is_given_is_read_only_and_answers_in_the_three_states(self):
+        src = os.environ.get("SWARMDB_LEDGER_SRC")
+        if not src or not os.path.isfile(os.path.join(src, "ledgers.py")):
+            self.skipTest("SWARMDB_LEDGER_SRC is not set to a folder holding the owner's ledgers.py: the real adapter was NOT exercised")
+        os.environ["VIPERCLI_METRICS_OFF"] = "1"
+        sys.path.insert(0, src)
+        self.addCleanup(lambda: sys.path.remove(src))
+        import ledgers
+
+        def tree(root):
+            out = set()
+            for d, _dirs, files in os.walk(root):
+                out.update(os.path.join(d, f) for f in files)
+            return out
+        root = str(ledgers.VIPER)
+        before = tree(root) if os.path.isdir(root) else set()
+        lk = E.LiveRefusal.from_ledgers(ledgers, timeout_s=20)
+        r = lk.check("git push --force origin main")
+        self.assertIn(r["state"], (E.HIT, E.CLEAR, E.UNAVAILABLE))
+        self.assertEqual(r["state"] != E.HIT, r["allowed"])
+        after = tree(root) if os.path.isdir(root) else set()
+        self.assertEqual(before, after)                               # asking created and removed nothing
 
 
 if __name__ == "__main__":
