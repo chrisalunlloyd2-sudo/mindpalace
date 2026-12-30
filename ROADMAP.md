@@ -160,12 +160,14 @@ phase (v1.1.0-beta1 is live).
 
 ## Phase 6 — Curie the Cat (queued — overlaps NEXT_100 step 73 forest wildlife)
 
+> Deferred as wishlist (#368, closed not-planned 2026-12-19).
+
 - [ ] Separate repo `chrisalunlloyd2-sudo/Curie`
 - [ ] Calico cat, walking animation, cat doors, roaming AI, meows/purrs
 
 ---
 
-## Phase 7 — Forge Room & 3D Creator
+## Phase 7 — Forge Room & 3D Creator — deferred as wishlist (#363, closed not-planned 2026-12-19)
 
 - [ ] Object creation station, import Unreal/Godot assets, 3D viewer, texture editor
 - [ ] Edit room visuals in-game, save/load configs
@@ -176,7 +178,7 @@ phase (v1.1.0-beta1 is live).
 
 - [ ] UDP connection (PC-to-PC), position sync, room state sync
 - [ ] View-only access to granted private repos (no edit access either way)
-- [ ] Collaborative editing, voice chat, friends
+- [ ] Collaborative editing, voice chat, friends — deferred as wishlist (#452, closed not-planned 2026-12-19)
 
 ### Tailscale mesh epics (plan `2026-09-30_tailscale_mesh_and_depth_pass.md`, uses 1–20 in docs/TAILSCALE.md)
 
@@ -218,7 +220,7 @@ never re-derive the invariants. Bind, never Funnel; no cloud inference.
 
 ## Phase 10 — Live Everything (bytecode/scripting)
 
-- [ ] Embed a scripting engine (GraalVM/JS) so game *logic* is hot-reloadable
+- [ ] Embed a scripting engine (GraalVM/JS) so game *logic* is hot-reloadable — deferred as wishlist (#361, closed not-planned 2026-12-19)
 - [ ] (Java cannot hot-swap new classes at runtime — scripting is the real path)
 - [ ] Template system for live-editable game behavior
 
@@ -227,7 +229,7 @@ never re-derive the invariants. Bind, never Funnel; no cloud inference.
 ## Phase 11 — Polish, Release & Beautiful GitHub
 
 - [x] Windows installer (Inno Setup / jpackage), auto-updater — SHIPPED: build-installer.sh (jpackage) + build-warm-installer.sh (Inno Setup), UpdateChecker auto-updater (#139, a8e11ce; Phase H above + #300)
-- [ ] Real textures, VR mode (OpenXR), gamepad support — **two different "VR"s** (#377): the F4 3D-tunnel/2D-readable-text toggle is SHIPPED (a flat-screen text-readability feature, see BLACKBOARD.md); headset VR via OpenXR is **NOT PLANNED** (no OpenXR code; the Intel HD 510 / GeForce 945M target, AGENTS.md hard rule #5, cannot drive stereoscopic rendering) unless split into its own explicitly-deferred line. Gamepad is tracked in #362.
+- [ ] Real textures, VR mode (OpenXR), gamepad support — **two different "VR"s** (#377): the F4 3D-tunnel/2D-readable-text toggle is SHIPPED (a flat-screen text-readability feature, see BLACKBOARD.md); headset VR via OpenXR is **NOT PLANNED** (no OpenXR code; the Intel HD 510 / GeForce 945M target, AGENTS.md hard rule #5, cannot drive stereoscopic rendering) unless split into its own explicitly-deferred line. Gamepad was tracked in #362, which is closed not-planned (wishlist, 2026-12-19).
 - [ ] GitHub: embedded CSS, visuals, graphs, benchmarks, TODOs, thoughts
 - [x] Binary releases on GitHub — SHIPPED: scripts/release_phase.sh --cut runs gh release create (step 89, H33)
 - [x] CI/CD, test suite, performance benchmarks — SHIPPED: .github/workflows/ci.yml (headless --demo --selftest under Xvfb) + e2e.sh/cascade_dev.sh perf gate (MP-004 worst-frame)
