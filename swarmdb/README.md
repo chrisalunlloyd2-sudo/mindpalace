@@ -15,7 +15,11 @@ region-tagged, multi-store memory layer, with every rule held in an editable fil
 | Dispenser | `dispenser.py`, `dispenser.json` | context -> region codes -> one ranked packet (at most 20 headers inside 600 tokens); the only door to the stores; every call logged with a correlation id and the ids it showed; an agent sees only its own regions; a body is one physical line, so it can never start a line that looks like a header |
 | Roster | `roster.py`, `roster.schema.json`, `fixtures/roster.jsonl` | one JSONL record per agent: lane, stores it may read or deposit to, regions, status, plus classification (llm or deterministic), stage, cadence, state inputs and perspective |
 | dbwarden | `dbwarden.py` | integrity, dated snapshots, restore drill and its age, lock audit, size caps, schema-version audit, rememberwhen prune, region-vocabulary audit, checkpoints, rotation and quarantine by moving, heal from the newest verified snapshot, patrol that pages on a down store; one correlation chain per call |
-| Probe | `probe.py`, `probe.json` | a slow store is flagged before it is down; an unreadable file is down, never a crash |
+| Probe | `probe.py`, `probe.json` | a slow store is flagged before it is down, with a limit per store (250 ms write slot for the four stores written in batches, 750 ms for the two written one record at a time, read p95 100 ms for all, down at the 5000 ms busy timeout); an unreadable file is down, never a crash |
+| Action-log outbox | `stores.py` (`outbox_*`), `dispenser.py`, `dispenser.json` | a deposit's log row is written inside the deposit's own commit (one fsync, `synchronous=FULL` kept) and drained to the action log in batches of up to 200 per commit; a crash loses nothing and writes nothing twice |
+| Nightly restore drill | `dbwarden.py` (`nightly_drill`), `nightly.py` | one command snapshots every store, restores each into a throwaway scratch folder and proves it, parks old snapshots by moving, prints the age in hours of the oldest passing drill, and pages on a failed, overdue or never-run store |
+| Use-success ledger and triangulation | `usesuccess.py`, `triangulate.py` | per-use, per-region precision (hits over fires) for three voters (trigram, skip-bigram, window co-occurrence); success is right-for-this-use or a meaning score of 0.7 or more on the existing four-term scale; the weighted vote is measured head to head against the flat two-must-agree rule on accuracy when answering and on coverage, on a chronological and a random split |
+| Elicited-action classes | `elicit.py` | observations are classed by the action they elicit (approach, avoid, choose-one) and scored per region by use success; the avoid class refuses a repeat of an attempt that already failed (a three-state fail-open ledger, the advisory twin never refuses); measured against the match / nudge / split geometry rule on accuracy when answering, coverage and repeat mistakes |
 | Proof runs | `proof.py` | scratch-only runs that print the numbers: stores, drill, packet, stalls, growth, sizes |
 
 Rule files (`*.json`) and sample records (`*.jsonl`) sit beside the code in the package folders. The fixtures are generic. A real vocabulary, roster and registry live outside the repository and are selected with the
@@ -44,7 +48,7 @@ The store table and the stages/cycles component arrived inline after the first b
 | 6 | what each store holds, and how it is queried | changed | the spec states all six: the holds text was rewritten; script records are indexed by name, purpose and language; seals and failures answer "proven or failed"; gems carry preferences, procedures and decisions |
 | 7 | rank by weight x recency x region fit | proven | the product form is the spec's; Jaccard as the fit measure stays a pick |
 | 8 | recency half-life 7 days, default weight 0.5 | kept | not stated |
-| 9 | one header per record, body for the top hits, a fixed token budget | changed | structure proven; the numbers were measured: a header is about 69 characters, top-20 is 496-533 tokens, so at most 20 headers inside 600 tokens (was 800 and 36 headers) |
+| 9 | one header per record, body for the top hits, a fixed token budget | changed | structure proven; the numbers were measured: a header is about 69 characters, top-20 is 496-533 tokens, so at most 20 headers inside 600 tokens (was 800 and 36 headers); the body cap is 160 characters (was 320): the worst case, every id long, shows 16 headers instead of 12 with the 600 token budget and the 20 header cap untouched (headers 431 tokens, whole packet 583) |
 | 10 | no region match gives an empty packet | kept | not stated |
 | 11 | the dispenser stamps source, a spoofed source is denied | proven | "stamps ts/source/regions/weight, one door, no agent writes a store directly"; denial of a spoof is the strict reading, kept |
 | 12 | decay classes, floor, hard cap | proven | per-class half-life, floor prune, lowest weight falls off first, size constant after the cap are the spec's; the class names and values stay picks |
@@ -70,7 +74,11 @@ This package is Python and is the reference model with its proofs; the ports are
 | Region classes, half-lives, floor 0.05 and cap 10,000 | `decay.json` |
 | Pruned and evicted entries are deleted by design and logged; snapshots, parked files and quarantined files are never deleted | `rememberwhen.py`, `dbwarden.py` |
 | Size caps per store (128 MiB, 16 MiB for the decaying store), warn at 80 percent | `stores.json` |
-| Probe thresholds: slow at read p95 50 ms or slot 100 ms, down at the 5000 ms busy timeout | `probe.json` |
+| The action log is rotated by moving at 96 MiB (75 percent of its cap, 25 percent headroom) after a verified snapshot; nothing is deleted | `stores.json`, `dbwarden.py` |
+| Probe thresholds per store: write slot 250 ms (four stores) or 750 ms (the action log and the decaying store), read p95 100 ms, down at the 5000 ms busy timeout | `probe.json` |
+| No store trades durability: `synchronous=FULL` on all six; group commit may batch (200 records a commit) but never turns it down | `stores.json` |
+| A deposit's log row drains to the action log after 50 deposits to that store or 10 seconds | `dispenser.json` |
+| Use-success promotion level 0.7, prior of one hit in two fires, class thresholds 0.8 and 0.8 with two observations of support, demotion floor 0.5 after 25 uses | `usesuccess.py`, `elicit.py` |
 | A restore drill older than 36 hours is overdue | `stores.json` |
 | Roster values for classification, stage, cadence, state inputs and perspective are picks unless the spec states them | the roster file |
 
@@ -79,4 +87,7 @@ This package is Python and is the reference model with its proofs; the ports are
 * Behaviour on a machine other than the one the numbers were taken on (the disk was saturated, so commit times are pessimistic).
 * Thread-mode hammer numbers are inflated by the interpreter lock; process mode is the authoritative one.
 * No live store, service or agent is connected to any of this.
-* The ports to the languages the spec names, and the wiring of the registry into the dispenser's paths.
+* The ports to the languages the spec names (the reference implementations stay Python; the order is wrappers in Go, routing and comms in Rust functions with Fortran for the numeric and frame kernels, interfaces in Haskell, Perl and Ruby, with the existing Python carried later by a bridge that is spec-only so far).
+* The triangulation and elicited-action numbers come from a local two-role model-conversation corpus used as a stand-in; they are not the numbers of the corpus the spec was written against, which was not available. The meaning-score inputs are logged proxies (top share of the voter's evidence, one minus normalised entropy, whether the answer was right, the share of other firing voters that disagree), because the scale exists only as a policy note.
+* The avoid class was run against a three-state ledger built from the stand-in corpus's own failures, not against the live ledger of past mistakes; its zero repeat mistakes holds by construction and is paid for in coverage.
+* The outbox needs the dispenser to drain it; a store whose outbox is never opened again keeps its rows in its own file (nothing is lost, the action log just does not see them yet). Rotation of a store needs its handle closed by the dispenser; that is not proven live.
