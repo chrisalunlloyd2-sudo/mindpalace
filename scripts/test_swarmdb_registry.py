@@ -6,12 +6,13 @@ Temp folders only.  Run with:  python -m unittest scripts.test_swarmdb_registry
 import copy
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from swarmdb import registry as G, schema, stores  # noqa: E402
+from swarmdb import dbwarden as W, dispenser as D, registry as G, schema, stores  # noqa: E402
 
 FIX_VOCAB = schema.load_vocabulary(schema.FIXTURES / "regions.jsonl")[0]
 NAMES = ["gemstore", "giststore", "nmctstore", "scriptstore", "rememberwhen", "actionstore"]
@@ -52,6 +53,76 @@ class Fixture(unittest.TestCase):
         self.assertEqual(1, G.expected_schema_version(entries(), "gemstore"))
         with self.assertRaises(KeyError):
             G.entry(entries(), "nope")
+
+
+def moved(es):
+    """The registry with every store moved into its own sub-folder."""
+    es = copy.deepcopy(es)
+    for e in es:
+        e["path"] = f"area/{e['store']}/{Path(e['path']).name}"
+    return es
+
+
+class Wiring(unittest.TestCase):
+    """The registry decides where the stores are: the rules, the dispenser and the warden all follow it."""
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.addCleanup(self._td.cleanup)
+        self.root = Path(self._td.name)
+
+    def test_bind_points_every_store_at_its_registry_path_and_leaves_the_rules_alone(self):
+        spec, es = stores.load_spec(), moved(entries())
+        before = copy.deepcopy(spec)
+        bound = G.bind(spec, es)
+        self.assertEqual(spec, before)
+        for n in NAMES:
+            self.assertEqual(f"area/{n}/{n}.sqlite", bound["stores"][n]["file"])
+            self.assertEqual(self.root / f"area/{n}/{n}.sqlite", stores.db_path(n, self.root, bound))
+
+    def test_bind_needs_an_entry_for_every_store(self):
+        with self.assertRaises(KeyError):
+            G.bind(stores.load_spec(), [e for e in entries() if e["store"] != "gemstore"])
+
+    def test_the_dispenser_opens_its_stores_where_the_registry_says(self):
+        d = D.Dispenser(self.root, registry=moved(entries()))
+        try:
+            d._conn("gemstore")
+            self.assertTrue((self.root / "area/gemstore/gemstore.sqlite").exists())
+            self.assertTrue((self.root / "area/actionstore/actionstore.sqlite").exists())
+            self.assertFalse((self.root / "gemstore.sqlite").exists())
+        finally:
+            d.close()
+
+    def test_without_a_registry_the_stores_stay_where_the_rules_put_them(self):
+        d = D.Dispenser(self.root)
+        try:
+            d._conn("gemstore")
+            self.assertTrue((self.root / "gemstore.sqlite").exists())
+        finally:
+            d.close()
+
+    def test_the_warden_snapshots_a_store_found_through_the_registry(self):
+        es, base = moved(entries()), self.root / "live"
+        spec = G.bind(stores.load_spec(), es)
+        stores.connect("gemstore", base, spec=spec).close()
+        w = W.DBWarden(base, self.root / "snaps", self.root / "park", self.root / "quar", registry=es)
+        m = w.snapshot("gemstore")
+        self.assertTrue(Path(m["path"]).exists())
+        self.assertEqual((True, []), w.verify_snapshot(Path(m["path"])))
+
+    def test_the_warden_audits_schema_versions_against_its_own_registry_by_default(self):
+        es, base = moved(entries()), self.root / "live"
+        spec = G.bind(stores.load_spec(), es)
+        for n in NAMES:
+            stores.connect(n, base, spec=spec).close()
+        w = W.DBWarden(base, self.root / "snaps", self.root / "park", self.root / "quar", registry=es)
+        self.assertEqual([], w.schema_audit())
+        es[0]["schema_version"] = 2
+        w2 = W.DBWarden(base, self.root / "snaps", self.root / "park", self.root / "quar", registry=es)
+        found = w2.schema_audit()
+        self.assertEqual([es[0]["store"]], [f["store"] for f in found])
+        self.assertIn("registry schema version 2", found[0]["problem"])
 
 
 class Rejections(unittest.TestCase):

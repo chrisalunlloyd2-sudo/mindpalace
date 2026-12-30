@@ -4,11 +4,13 @@ addresses); this module reads and checks the entries MindPalace needs, so the pr
 
     entries = load_registry()                       # data dir registry.jsonl (generic fixture unless SWARMDB_DATA is set)
     path = resolve(entries, "gemstore", base_dir)   # local path first
+    spec = bind(stores.load_spec(), entries)        # the rules with every store at its registry path (Dispenser, DBWarden take registry=entries)
     node = tailnet(entries, "gemstore")             # None until an address is filed; "node:port" after
 
 An entry is the record envelope (id, ts, regions, source) plus store, path (relative to the base folder), schema_version and
 tailnet (null or {"node": name, "port": n}). Addresses are DATA in the file: nothing in the code names a node.
 """
+import copy
 import re
 from pathlib import Path
 
@@ -87,6 +89,15 @@ def entry(entries, store):
 def resolve(entries, store, base):
     """The local path of a store: the base folder plus the registry's relative path."""
     return Path(base) / entry(entries, store)["path"]
+
+
+def bind(spec, entries):
+    """A copy of the store rules whose store files are the registry's relative paths (local path first), so every module that takes a
+    `spec` finds the stores where the registry says they are. The registry must cover every store in the rules."""
+    out = copy.deepcopy(spec)
+    for store in out["stores"]:
+        out["stores"][store]["file"] = entry(entries, store)["path"]
+    return out
 
 
 def tailnet(entries, store):

@@ -63,10 +63,11 @@ def _chained(fn):
 
 
 class DBWarden:
-    def __init__(self, base, snaps, park, quarantine, log=None, clock=time.time, windows=None, wal_warn_bytes=None, pager=None):
+    def __init__(self, base, snaps, park, quarantine, log=None, clock=time.time, windows=None, wal_warn_bytes=None, pager=None, registry=None):
         self.base, self.snaps, self.park, self.quar = Path(base), Path(snaps), Path(park), Path(quarantine)
         self.clock = clock
-        self.spec = stores.load_spec()
+        self.registry = registry
+        self.spec = stores.load_spec() if registry is None else _registry().bind(stores.load_spec(), registry)
         self.wal_warn = wal_warn_bytes if wal_warn_bytes is not None else self.spec["size_caps"]["wal_warn_bytes"]
         self.log = log or actionlog.ActionLog(actionlog.ListSink(), stores.infra_regions(), clock)
         self.pager, self._corr = pager, None
@@ -326,6 +327,54 @@ class DBWarden:
         self._say("rotate", store, len(moved), True, f"keep={keep} parked={len(moved)}")
         return moved
 
+    @_chained
+    def rotate_store(self, store, threshold=None):
+        """Rotate a store that has reached its rotate_bytes: take a snapshot and verify it, then inside an announced maintenance window
+        checkpoint it, MOVE the live files to the park folder under a dated name and start a fresh empty store in the same place.
+        Nothing is deleted, and nothing moves unless the snapshot verified. A file another process holds open is not moved
+        (the owner closes its handle inside the window): -> {'rotated': False, 'why': ...} and the store is left as it was."""
+        thr = threshold if threshold is not None else self.spec["stores"][store].get("rotate_bytes")
+        base = stores.db_path(store, self.base, self.spec)
+        total = sum(Path(str(base) + suf).stat().st_size for suf in ("", "-wal", "-shm") if Path(str(base) + suf).exists())
+        if thr is None:
+            return {"rotated": False, "why": "this store has no rotate_bytes", "bytes": total}
+        if total < int(thr):
+            return {"rotated": False, "why": "below the threshold", "bytes": total, "threshold": int(thr)}
+        snap = self.snapshot(store)
+        ok, why = self.verify_snapshot(Path(snap["path"]))
+        if not ok:
+            self._say("rotate-store", store, total, False, "snapshot did not verify: " + "; ".join(why)[:80])
+            return {"rotated": False, "why": "the snapshot did not verify", "problems": why, "bytes": total}
+        pdir = self.park / store
+        pdir.mkdir(parents=True, exist_ok=True)
+        parked = pdir / f"{store}-rotated-{self._stamp()}.sqlite"
+        n = 0
+        while parked.exists():
+            n += 1
+            parked = pdir / f"{store}-rotated-{self._stamp()}-{n}.sqlite"
+        moved = []
+        with self.windows.open(WHO, store, "rotate"):
+            conn = stores.connect(store, self.base, spec=self.spec, create=False)
+            try:
+                self.windows.execute(conn, store, "PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            finally:
+                conn.close()
+            try:
+                for suf in ("", "-wal", "-shm"):
+                    f = Path(str(base) + suf)
+                    if f.exists():
+                        dst = Path(str(parked) + suf)
+                        shutil.move(str(f), str(dst))
+                        moved.append((f, dst))
+            except OSError as e:
+                for f, dst in reversed(moved):          # put back what was moved: a half-rotated store is worse than an unrotated one
+                    shutil.move(str(dst), str(f))
+                self._say("rotate-store", store, total, False, f"not moved: {type(e).__name__}")
+                return {"rotated": False, "why": f"the store files could not be moved ({type(e).__name__})", "bytes": total}
+            stores.connect(store, self.base, spec=self.spec).close()
+        self._say("rotate-store", store, total, True, f"parked {parked.name}")
+        return {"rotated": True, "bytes": total, "threshold": int(thr), "parked": str(parked), "snapshot": snap["file"]}
+
     # ---- quarantine + restore ----
     @_chained
     def quarantine(self, store):
@@ -444,10 +493,12 @@ class DBWarden:
             base = stores.db_path(store, self.base, self.spec)
             total = sum(Path(str(base) + suf).stat().st_size for suf in ("", "-wal", "-shm") if Path(str(base) + suf).exists())
             cap = int(s["max_bytes"])
-            state = "over" if total >= cap else "warn" if total >= warn_at * cap else "ok"
+            rot = s.get("rotate_bytes")
+            due = rot is not None and total >= int(rot)
+            state = "over" if total >= cap else "warn" if (total >= warn_at * cap or due) else "ok"
             wal = Path(str(base) + "-wal")
             out.append({"store": store, "bytes": total, "max_bytes": cap, "fraction": round(total / cap, 4), "state": state,
-                        "wal_bytes": wal.stat().st_size if wal.exists() else 0})
+                        "wal_bytes": wal.stat().st_size if wal.exists() else 0, "rotate_bytes": rot, "rotate_due": due})
             self._say("size-audit", store, total, state == "ok", f"{state} {total}B of {cap}B")
         return out
 
@@ -456,6 +507,7 @@ class DBWarden:
     def schema_audit(self, registry=None):
         """Per store: the live schema version (PRAGMA user_version and store_meta) must equal the code's, and the registry's entry if given.
         -> list of findings (empty = all agree). A store that cannot be read is a finding, not an exception."""
+        registry = self.registry if registry is None else registry
         findings = []
         for store in self.spec["stores"]:
             path = stores.db_path(store, self.base, self.spec)
@@ -556,6 +608,10 @@ class DBWarden:
         return rep
 
 
-def registry_expected(registry, store):
+def _registry():
     from . import registry as reg
-    return reg.expected_schema_version(registry, store)
+    return reg
+
+
+def registry_expected(registry, store):
+    return _registry().expected_schema_version(registry, store)

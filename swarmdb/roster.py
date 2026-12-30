@@ -28,8 +28,8 @@ def merged_schema():
     return merged, ros
 
 
-def validate_entries(entries, vocabulary=None):
-    """-> list of problems across the whole roster (empty = valid)."""
+def validate_entries(entries, vocabulary=None, registry=None):
+    """-> list of problems across the whole roster (empty = valid). With a registry, every store an entry names must have a registry entry."""
     sch, ros = merged_schema()
     errs, seen = [], {k: {} for k in ros["unique"]}
     vocab = vocabulary if vocabulary is not None else schema.load_vocabulary()[0]
@@ -42,6 +42,10 @@ def validate_entries(entries, vocabulary=None):
         if not (e.get("stores_read") or e.get("stores_deposit")):
             errs.append(f"{tag}: lists no store to read or deposit to")
         errs += [f"{tag}: {m}" for m in _stage_rules(e)]
+        if registry is not None:
+            known = {r.get("store") for r in registry if isinstance(r, dict)}
+            for field in ("stores_read", "stores_deposit", "state_inputs"):
+                errs += [f"{tag}: {field} names {s!r}, which has no registry entry" for s in (e.get(field) or []) if isinstance(s, str) and s not in known]
         for k in ros["unique"]:
             v = e.get(k)
             if v is None:
@@ -78,9 +82,9 @@ def schema_store_names():
     return set(stores.load_spec()["stores"])
 
 
-def load_roster(path):
+def load_roster(path, registry=None):
     entries = schema.load_jsonl(path)
-    errs = validate_entries(entries)
+    errs = validate_entries(entries, registry=registry)
     if errs:
         raise RosterError(errs)
     return entries

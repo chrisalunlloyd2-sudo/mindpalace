@@ -15,7 +15,7 @@ import re
 import time
 from pathlib import Path
 
-from . import actionlog, schema, stores
+from . import actionlog, registry as registry_mod, schema, stores
 
 CONFIG_PATH = Path(__file__).resolve().parent / "data" / "dispenser.json"
 
@@ -50,9 +50,10 @@ def tokens_of(text, chars_per_token):
 
 
 class Dispenser:
-    def __init__(self, base, roster=None, config=None, clock=time.time, log_sink=None):
+    def __init__(self, base, roster=None, config=None, clock=time.time, log_sink=None, registry=None):
         self.base, self.roster, self.cfg, self.clock = Path(base), roster, config or load_config(), clock
-        self.spec = stores.load_spec()
+        self.registry = registry
+        self.spec = stores.load_spec() if registry is None else registry_mod.bind(stores.load_spec(), registry)
         self.token = stores.grant_write("dispenser", self.spec)
         self._conns = {}
         self.codes, self._infra = stores.vocabulary()

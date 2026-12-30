@@ -542,6 +542,118 @@ class Chains(Base):
         self.assertEqual(1, len({r["corr"] for r in mine}))
 
 
+class RotateStore(Base):
+    """The action log is rotated at 96 MiB: snapshot first, then move the live files aside and start a fresh store. Nothing is deleted."""
+
+    def count(self, path):
+        c = sqlite3.connect(str(path))
+        try:
+            return c.execute("SELECT COUNT(*) FROM records").fetchone()[0]
+        finally:
+            c.close()
+
+    def live(self):
+        return self.base / "actionstore.sqlite"
+
+    def put_actions(self, n=30):
+        ac = stores.connect("actionstore", self.base)
+        try:
+            for i in range(n):
+                stores.put(ac, "actionstore", {"id": f"act:rot-{i}", "ts": T0 + i, "regions": ["smoother"], "source": "agent-a", "kind": "deposit",
+                                                "corr": f"act:rot-{i}", "body": "x" * 200}, self.tok)
+        finally:
+            ac.close()
+
+    def test_the_threshold_leaves_at_least_a_quarter_of_the_cap_free(self):
+        st = stores.load_spec()["stores"]["actionstore"]
+        self.assertEqual(100663296, st["rotate_bytes"])
+        self.assertLessEqual(st["rotate_bytes"], 0.75 * st["max_bytes"])
+        self.assertEqual(96 * 1024 * 1024, st["rotate_bytes"])
+
+    def test_only_the_action_log_has_a_rotation_threshold(self):
+        self.assertEqual(["actionstore"], [n for n, st in stores.load_spec()["stores"].items() if "rotate_bytes" in st])
+        out = self.w.rotate_store("gemstore")
+        self.assertEqual((False, "this store has no rotate_bytes"), (out["rotated"], out["why"]))
+
+    def test_below_the_threshold_nothing_moves(self):
+        self.put_actions()
+        out = self.w.rotate_store("actionstore")
+        self.assertEqual((False, "below the threshold"), (out["rotated"], out["why"]))
+        self.assertTrue(self.live().exists())
+        self.assertFalse((self.park / "actionstore").exists())
+        self.assertEqual([], self.w.manifests("actionstore"))
+
+    def test_at_the_threshold_the_store_is_snapshotted_parked_whole_and_replaced_by_an_empty_one(self):
+        self.put_actions(30)
+        before = self.count(self.live())
+        out = self.w.rotate_store("actionstore", threshold=1)
+        self.assertTrue(out["rotated"], out)
+        parked = Path(out["parked"])
+        self.assertEqual(self.park / "actionstore", parked.parent)
+        self.assertEqual(before, self.count(parked), "the parked file holds every record the live one did")
+        self.assertEqual(0, self.count(self.live()), "a fresh store takes its place")
+        self.assertEqual(1, len(self.w.manifests("actionstore")))
+        self.assertEqual((True, []), self.w.verify_snapshot(self.w.snapshot_dir("actionstore") / out["snapshot"]))
+        self.assertEqual(before, self.count(self.w.snapshot_dir("actionstore") / out["snapshot"]))
+
+    def test_the_fresh_store_takes_writes_and_the_window_is_announced_around_the_move(self):
+        self.put_actions(5)
+        self.w.rotate_store("actionstore", threshold=1)
+        self.put_actions(3)
+        self.assertEqual(3, self.count(self.live()))
+        ks = [k for k in self.kinds() if k.startswith(("maint", "rotate-store"))]
+        self.assertEqual(["maintenance-open", "maintenance-close", "rotate-store"], ks)
+        self.assertFalse(self.w.windows.is_open("actionstore"))
+
+    def test_two_rotations_never_overwrite_each_other(self):
+        self.put_actions(4)
+        a = self.w.rotate_store("actionstore", threshold=1)
+        self.put_actions(2)
+        b = self.w.rotate_store("actionstore", threshold=1)
+        self.assertNotEqual(a["parked"], b["parked"])
+        self.assertEqual((4, 2), (self.count(a["parked"]), self.count(b["parked"])))
+
+    def test_a_snapshot_that_does_not_verify_stops_the_rotation_before_anything_moves(self):
+        self.put_actions(6)
+        with mock.patch.object(self.w, "verify_snapshot", return_value=(False, ["sha256 differs"])):
+            out = self.w.rotate_store("actionstore", threshold=1)
+        self.assertEqual((False, "the snapshot did not verify"), (out["rotated"], out["why"]))
+        self.assertEqual(6, self.count(self.live()))
+        self.assertFalse((self.park / "actionstore").exists() and any((self.park / "actionstore").iterdir()))
+
+    def test_a_move_that_fails_part_way_puts_everything_back(self):
+        self.put_actions(7)
+        calls = []
+        real = W.shutil.move
+
+        def flaky(src, dst):
+            calls.append(src)
+            if len(calls) == 1:
+                real(src, dst)
+                Path(str(self.live()) + "-wal").write_bytes(b"")         # a second file now exists to move
+            elif len(calls) == 2:
+                raise PermissionError("in use")
+            else:
+                real(src, dst)
+
+        with mock.patch.object(W.shutil, "move", side_effect=flaky):
+            out = self.w.rotate_store("actionstore", threshold=1)
+        Path(str(self.live()) + "-wal").unlink(missing_ok=True)
+        self.assertEqual(False, out["rotated"])
+        self.assertIn("PermissionError", out["why"])
+        self.assertEqual(7, self.count(self.live()), "the store is exactly where it was")
+        self.assertEqual([], [p for p in (self.park / "actionstore").glob("*.sqlite")])
+
+    def test_size_audit_flags_rotation_due_and_warns_before_the_cap(self):
+        by = {r["store"]: r for r in self.w.size_audit()}
+        self.assertEqual((100663296, False, "ok"), (by["actionstore"]["rotate_bytes"], by["actionstore"]["rotate_due"], by["actionstore"]["state"]))
+        self.assertIsNone(by["gemstore"]["rotate_bytes"])
+        self.w.spec["stores"]["actionstore"]["rotate_bytes"] = 1
+        by = {r["store"]: r for r in self.w.size_audit()}
+        self.assertEqual((True, "warn"), (by["actionstore"]["rotate_due"], by["actionstore"]["state"]))
+        self.assertFalse(by["gemstore"]["rotate_due"])
+
+
 class SizeCaps(Base):
     def capped(self, cap):
         spec = json.loads(json.dumps(stores.load_spec()))

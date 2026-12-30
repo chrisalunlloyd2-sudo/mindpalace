@@ -207,5 +207,32 @@ class Stages(unittest.TestCase):
         self.assertIsNone(r.knew("nobody"))
 
 
+class RegistryWiring(unittest.TestCase):
+    """With a registry, every store a roster entry names must be one the registry knows."""
+
+    VOCAB = schema.load_vocabulary(schema.FIXTURES / "regions.jsonl")[0]
+
+    def reg(self, drop=()):
+        return [e for e in schema.load_jsonl(schema.FIXTURES / "registry.jsonl") if e["store"] not in drop]
+
+    def test_the_fixture_roster_is_valid_against_the_fixture_registry(self):
+        self.assertEqual([], R.validate_entries(schema.load_jsonl(FIXTURE), self.VOCAB, registry=self.reg()))
+
+    def test_a_store_without_a_registry_entry_is_named_for_each_field_that_uses_it(self):
+        errs = R.validate_entries([entry(stores_read=["gemstore", "giststore"], stores_deposit=["giststore"], state_inputs=["gemstore", "giststore"])],
+                                  self.VOCAB, registry=self.reg(drop=["giststore"]))
+        self.assertEqual(3, len(errs), errs)
+        self.assertTrue(all("giststore" in e and "no registry entry" in e for e in errs), errs)
+        self.assertTrue(any("stores_read" in e for e in errs) and any("stores_deposit" in e for e in errs) and any("state_inputs" in e for e in errs))
+
+    def test_no_registry_means_no_registry_check(self):
+        self.assertEqual([], R.validate_entries([entry()], self.VOCAB))
+
+    def test_load_roster_refuses_when_the_registry_lacks_a_store(self):
+        with self.assertRaises(R.RosterError) as cm:
+            R.load_roster(FIXTURE, registry=self.reg(drop=ALL))
+        self.assertIn("no registry entry", str(cm.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
