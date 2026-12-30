@@ -212,6 +212,17 @@ class ArmB(unittest.TestCase):
         self.assertEqual(arm.decide(FAR, "boom", "r")["kind"], "refusal")
         self.assertEqual(arm.decide(FAR, "fresh", "r")["kind"], "class")
 
+    def test_a_class_is_not_demoted_before_it_has_been_used_enough_times_in_the_region(self):
+        arm = self.arm(min_uses=5, floor=0.5)
+        feed(arm, ONE, "p", "r", [True, True, True])
+        for _ in range(2):                                                      # weight 1/4, but only two uses of six needed
+            arm.ledger.record("class:" + E.POSITIVE, "weak", False)
+        self.assertLess(arm.ledger.weight("class:" + E.POSITIVE, "weak"), 0.5)
+        self.assertEqual(arm.decide(ONE, "z1", "weak")["cls"], E.POSITIVE)
+        for _ in range(4):
+            arm.ledger.record("class:" + E.POSITIVE, "weak", False)
+        self.assertEqual(arm.decide(ONE, "z2", "weak")["cls"], E.CHOOSE)
+
     def test_a_class_that_keeps_being_wrong_in_one_region_is_sent_to_the_chooser_there_only(self):
         arm = self.arm(min_uses=5, floor=0.5)
         for region in ("weak", "strong"):
@@ -262,7 +273,8 @@ DIM = 1 << 14
 
 @unittest.skipUnless(HAVE_NUMPY, "numpy not installed: the dense backend is optional")
 class Dense(unittest.TestCase):
-    TEXTS = ["alpha beta gamma delta", "alpha beta gamma delta", "alpha beta gamma delta epsilon", "one two three four", "alpha beta gamma"]
+    TEXTS = ["alpha beta gamma delta", "alpha beta gamma delta", "alpha beta gamma delta epsilon", "one two three four", "alpha beta gamma",
+             "alpha alpha alpha beta", "alpha beta beta beta"]
 
     def test_the_dense_distance_matches_the_sparse_one_when_nothing_collides(self):
         for a in self.TEXTS:

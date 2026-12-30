@@ -160,6 +160,10 @@ class Voters(unittest.TestCase):
         vote = T.TrigramVoter().fit(CORPUS).vote([1, 2, 0], 2)   # context (1,2): always 3
         self.assertEqual((vote.cand, vote.n, vote.stability, vote.compression), (3, 3, 1.0, 1.0))
 
+    def test_trigram_tells_apart_two_contexts_that_share_their_first_word(self):
+        v = T.TrigramVoter().fit([[1, 2, 3], [1, 5, 4]])
+        self.assertEqual((v.vote([1, 2, 0], 2).cand, v.vote([1, 5, 0], 2).cand), (3, 4))
+
     def test_skip_bigram_skips_the_word_just_before(self):
         v = T.SkipBigramVoter().fit(CORPUS)
         self.assertEqual(v.vote([1, 77, 0], 2).cand, 3)          # word two back is 1, which was followed by 3, whatever came between
@@ -240,6 +244,47 @@ class Stepping(unittest.TestCase):
     def test_positions_walk_every_word_from_the_third_on(self):
         got = list(T.positions([[1, 2, 3, 4], [5, 6]], ["a", "b"]))
         self.assertEqual(got, [("a", [1, 2, 3, 4], 2, 3), ("a", [1, 2, 3, 4], 3, 4)])
+
+
+class Variants(unittest.TestCase):
+    """Per-region weights decide by region; the pooled ablation keeps one weight per voter for everyone."""
+
+    CORPUS = [[1, 2, 3], [1, 2, 3], [7, 2, 3], [1, 5, 4], [1, 5, 4]]
+
+    def tri(self, ledgers):
+        return T.Triangulator({"trigram": T.TrigramVoter(), "skip": T.SkipBigramVoter()}, ledgers).fit(self.CORPUS)
+
+    def test_the_same_disagreement_is_settled_differently_in_two_regions(self):
+        led = US.UseLedger()
+        for _ in range(20):
+            led.record("trigram", "r1", True)
+            led.record("skip", "r1", False)
+            led.record("trigram", "r2", False)
+            led.record("skip", "r2", True)
+        tri = self.tri({"meaning": (led, True)})
+        a = tri.step([1, 5, 9], 2, "r1", None, learn=False)         # trigram (1,5) -> 4, skip (1) -> 3 (three of five)
+        b = tri.step([1, 5, 9], 2, "r2", None, learn=False)
+        self.assertEqual((a.votes["trigram"].cand, a.votes["skip"].cand), (4, 3))
+        self.assertEqual((a.weighted["meaning"][0], b.weighted["meaning"][0]), (4, 3))
+
+    def test_a_pooled_ledger_keeps_one_weight_per_voter_across_regions(self):
+        led = US.UseLedger()
+        tri = self.tri({"pooled": (led, False, True)})
+        tri.step([1, 2, 3], 2, "r1", 3)
+        tri.step([1, 2, 3], 2, "r2", 9)
+        self.assertEqual({row["region"] for row in led.table()}, {T.POOL})
+        self.assertEqual(led.uses("trigram", T.POOL), 2)
+        self.assertEqual(led.precision("trigram", T.POOL), 0.5)
+        self.assertEqual(led.weight_for("anywhere")("trigram"), 0.5)
+
+    def test_a_pooled_weight_reaches_the_decision_in_every_region(self):
+        led = US.UseLedger()
+        for _ in range(20):
+            led.record("trigram", T.POOL, True)
+            led.record("skip", T.POOL, False)
+        tri = self.tri({"pooled": (led, False, True)})
+        for region in ("r1", "r2"):
+            self.assertEqual(tri.step([1, 5, 9], 2, region, None, learn=False).weighted["pooled"][0], 4)
 
 
 class Weakening(unittest.TestCase):
