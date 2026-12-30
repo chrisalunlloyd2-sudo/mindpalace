@@ -90,11 +90,9 @@ class Dispenser:
         moved, names = 0, [store] if store else [s for s in self._conns if s != "actionstore"]
         for s in names:
             try:
-                while True:
-                    n = stores.outbox_drain(self._conns[s], s, self._conn("actionstore"), self._log_token)
-                    moved += n
-                    if n < int(self.spec["batch_max"]):
-                        break
+                conn, size = self._conns[s], int(self.spec["batch_max"])
+                for _ in range(-(-stores.outbox_pending(conn) // size)):          # as many batches as were waiting: a drain that removes nothing cannot loop forever
+                    moved += stores.outbox_drain(conn, s, self._conn("actionstore"), self._log_token)
             except Exception:
                 self.drain_failures += 1
             self._pending[s], self._drained_at[s] = 0, self.clock()

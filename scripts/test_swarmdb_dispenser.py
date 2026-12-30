@@ -431,6 +431,22 @@ class Outbox(unittest.TestCase):
         self.assertEqual([200, 200, 50], [len(call.args[2]) for call in pm.call_args_list])
         self.assertEqual((0, 450), (self.pending(d), len(self.logged(d))))
 
+    def test_a_drain_that_removes_nothing_stops_after_the_batches_that_were_waiting(self):
+        import unittest.mock as mock
+        d = self.disp(outbox_drain_rows=10 ** 6)
+        c = d._conn("giststore")
+        c.execute("BEGIN IMMEDIATE")
+        for i in range(450):
+            stores.outbox_put(c, d.log.build("agent-b", "deposit", "giststore", ["smoother"], 1, True, f"h{i}", f"c{i}"))
+        c.execute("COMMIT")
+        with mock.patch.object(stores, "outbox_drain", return_value=200) as od:         # a broken drain: it says 200 moved and removes nothing
+            self.assertEqual(600, d.flush_log())
+        self.assertEqual(3, od.call_count, "ceil(450 / 200) batches, not forever")
+
+    def test_the_shipped_drain_limits_are_50_deposits_or_10_seconds(self):
+        cfg = D.load_config()
+        self.assertEqual((50, 10), (cfg["outbox_drain_rows"], cfg["outbox_drain_s"]))
+
     def test_a_batch_is_never_larger_than_batch_max_even_when_asked(self):
         d = self.disp(outbox_drain_rows=10 ** 6)
         c = d._conn("giststore")
