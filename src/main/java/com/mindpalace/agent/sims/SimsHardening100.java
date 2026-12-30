@@ -87,6 +87,20 @@ public final class SimsHardening100 {
         return new java.util.LinkedHashMap<>(q.calculateQuorum(id).voteMap);
     }
 
+    /** #514: one 3-voter ballot (a, b, c at the proposal hex) with canned answers; records who was asked, in order.
+     *  lazy=true names "c" the tie-breaker. */
+    private static WeightedQuorumVote.QuorumResult lazyTieBallot(boolean lazy, List<String> asked, String ra, String rb, String rc) {
+        WeightedQuorumVote q = new WeightedQuorumVote();
+        q.setModelPosition("a", 0, 0); q.setModelPosition("b", 0, 0); q.setModelPosition("c", 0, 0);
+        if (lazy) q.setTieBreaker("c");
+        q.registerProposal("p1", "t", 0, 0);
+        Map<String, String> canned = Map.of("a", ra, "b", rb, "c", rc);
+        return q.actualVote("p1", (m, pr) -> {
+            asked.add(m);
+            return java.util.concurrent.CompletableFuture.completedFuture(canned.get(m));
+        });
+    }
+
     // ── small-box roster (step 156) ─────────────────────────────────────────
 
     /**
@@ -1081,6 +1095,87 @@ public final class SimsHardening100 {
             WeightedQuorumVote.decideVote("hello world 123 !!!").vote() == WeightedQuorumVote.Vote.ABSTAIN
                 && VoteQualityLedger.ABSTAIN_UNPARSEABLE.equals(
                     WeightedQuorumVote.decideVote("hello world 123 !!!").outcome())));
+        // ── #514 levers 1+2: lazy tie-breaker, read timeout alignment ──
+        cs.add(new Case("quorum.lazyTie.agreeApproveSkipsTie", () -> {
+            List<String> asked = new ArrayList<>();
+            WeightedQuorumVote.QuorumResult r = lazyTieBallot(true, asked, "APPROVE", "APPROVE", "REJECT");
+            return !WeightedQuorumVote.lazyTieEnabled() || (asked.equals(List.of("a", "b")) && "APPROVED".equals(r.status)
+                && r.skipped.equals(List.of("c")) && r.visible == 3 && r.real == 2);
+        }));
+        cs.add(new Case("quorum.lazyTie.agreeRejectSkipsTie", () -> {
+            List<String> asked = new ArrayList<>();
+            WeightedQuorumVote.QuorumResult r = lazyTieBallot(true, asked, "REJECT", "REJECT", "APPROVE");
+            return !WeightedQuorumVote.lazyTieEnabled()
+                || (asked.equals(List.of("a", "b")) && "REJECTED".equals(r.status) && r.skipped.equals(List.of("c")));
+        }));
+        cs.add(new Case("quorum.lazyTie.splitAsksTie", () -> {
+            List<String> asked = new ArrayList<>();
+            WeightedQuorumVote.QuorumResult r = lazyTieBallot(true, asked, "APPROVE", "REJECT", "APPROVE");
+            return asked.equals(List.of("a", "b", "c")) && "APPROVED".equals(r.status) && r.skipped.isEmpty();
+        }));
+        cs.add(new Case("quorum.lazyTie.oneAbstainAsksTie", () -> {
+            List<String> asked = new ArrayList<>();
+            WeightedQuorumVote.QuorumResult r = lazyTieBallot(true, asked, "", "APPROVE", "APPROVE");
+            return asked.equals(List.of("a", "b", "c")) && "APPROVED".equals(r.status) && r.real == 2;
+        }));
+        cs.add(new Case("quorum.lazyTie.bothAbstainStillAsksTie", () -> {
+            List<String> asked = new ArrayList<>();
+            WeightedQuorumVote.QuorumResult r = lazyTieBallot(true, asked, "", "garbage", "APPROVE");
+            return asked.equals(List.of("a", "b", "c")) && "NO_QUORUM".equals(r.status);
+        }));
+        cs.add(new Case("quorum.lazyTie.verdictEquivalenceAll27", () -> {
+            // Every combination of {APPROVE, REJECT, unparseable} for the three voters: the lazy path must reach the
+            // SAME status as asking everyone, and may skip the tie-breaker only when it was not needed.
+            String[] r3 = {"APPROVE", "REJECT", "garbage"};
+            for (String a : r3) for (String b : r3) for (String c : r3) {
+                List<String> la = new ArrayList<>(), ea = new ArrayList<>();
+                WeightedQuorumVote.QuorumResult lazy = lazyTieBallot(true, la, a, b, c);
+                WeightedQuorumVote.QuorumResult eager = lazyTieBallot(false, ea, a, b, c);
+                if (!lazy.status.equals(eager.status)) return false;
+                if (ea.size() != 3) return false;
+                if (la.size() == 2 && !(a.equals(b) && !a.equals("garbage"))) return false;
+            }
+            return true;
+        }));
+        cs.add(new Case("quorum.lazyTie.offWithoutTieBreaker", () -> {
+            List<String> asked = new ArrayList<>();
+            lazyTieBallot(false, asked, "APPROVE", "APPROVE", "APPROVE");
+            return asked.size() == 3;
+        }));
+        cs.add(new Case("quorum.lazyTie.tieAskedLastWhateverItsName", () -> {
+            WeightedQuorumVote q = new WeightedQuorumVote();
+            q.setModelPosition("a", 0, 0); q.setModelPosition("b", 0, 0); q.setModelPosition("c", 0, 0);
+            q.setTieBreaker("a");   // first registered, must still be asked last
+            q.registerProposal("p1", "t", 0, 0);
+            List<String> asked = new ArrayList<>();
+            q.actualVote("p1", (m, pr) -> { asked.add(m); return java.util.concurrent.CompletableFuture.completedFuture("APPROVE"); });
+            return !WeightedQuorumVote.lazyTieEnabled()
+                || (asked.equals(List.of("b", "c")) && q.getProposal("p1").skippedDecided.contains("a"));
+        }));
+        cs.add(new Case("quorum.lazyTie.fourVotersKeepsOldBehaviour", () -> {
+            WeightedQuorumVote q = new WeightedQuorumVote();
+            for (String m : new String[] {"a", "b", "c", "d"}) q.setModelPosition(m, 0, 0);
+            q.setTieBreaker("d");
+            q.registerProposal("p1", "t", 0, 0);
+            List<String> asked = new ArrayList<>();
+            q.actualVote("p1", (m, pr) -> { asked.add(m); return java.util.concurrent.CompletableFuture.completedFuture("APPROVE"); });
+            return asked.size() == 4;
+        }));
+        cs.add(new Case("quorum.lazyTie.skippedNeverCountsAsVote", () -> {
+            List<String> asked = new ArrayList<>();
+            WeightedQuorumVote.QuorumResult r = lazyTieBallot(true, asked, "APPROVE", "APPROVE", "APPROVE");
+            return !WeightedQuorumVote.lazyTieEnabled() || (r.voteMap.size() == 2 && !r.voteMap.containsKey("c")
+                && r.abstain == 0 && r.blind == 0 && r.toString().contains("skipped:[c]"));
+        }));
+        cs.add(new Case("quorum.lazyTie.otherQuorumConstantsKeepOldBehaviour", () -> {
+            WeightedQuorumVote q = new WeightedQuorumVote(1, 3, 3);   // approveMin 3: the skip proof does not hold, so no skip
+            q.setModelPosition("a", 0, 0); q.setModelPosition("b", 0, 0); q.setModelPosition("c", 0, 0);
+            q.setTieBreaker("c");
+            q.registerProposal("p1", "t", 0, 0);
+            List<String> asked = new ArrayList<>();
+            q.actualVote("p1", (m, pr) -> { asked.add(m); return java.util.concurrent.CompletableFuture.completedFuture("APPROVE"); });
+            return asked.size() == 3 && q.getProposal("p1").skippedDecided.isEmpty();
+        }));
         cs.add(new Case("quorum.unknownModelCastVisibleHeuristic", () -> {
             WeightedQuorumVote q = new WeightedQuorumVote(1, 1, 1);
             q.registerProposal("p1", "t", 0, 0);

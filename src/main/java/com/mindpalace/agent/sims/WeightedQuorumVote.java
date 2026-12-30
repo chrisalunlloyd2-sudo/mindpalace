@@ -40,6 +40,16 @@ public class WeightedQuorumVote {
      * with -Dmindpalace.vote.timeoutMs=... if r1 ballots starve (t_e29e1f81). */
     private static final long VOTE_TIMEOUT_MS = Long.getLong("mindpalace.vote.timeoutMs", 30_000L);
 
+    /** #514 lever 1, lazy tie-breaker. When a tie-breaker is named (setTieBreaker) and the roster is exactly three
+     *  voters, the other two are asked first and the tie-breaker is asked ONLY unless both of them cast the same real
+     *  vote, because then it cannot change the verdict (see tieBreakerDecided). On by default;
+     *  -Dmindpalace.vote.lazyTie=false restores the old ask-everyone behaviour exactly. */
+    private static final boolean LAZY_TIE =
+        !"false".equalsIgnoreCase(System.getProperty("mindpalace.vote.lazyTie", "true"));
+
+    /** #514: whether the lazy tie-breaker flag is on (the hardening cases that expect a skip need it). */
+    public static boolean lazyTieEnabled() { return LAZY_TIE; }
+
     public static final class ModelPosition {
         public final String name;
         public final HexCoord hex;
@@ -68,7 +78,10 @@ public class WeightedQuorumVote {
         public int blindCount()   { return (int) votes.values().stream().filter(v -> v == Vote.BLIND).count(); }
         public int abstainCount() { return (int) votes.values().stream().filter(v -> v == Vote.ABSTAIN).count(); }
         public int totalVotes()   { return votes.size(); }
-        public int visibleTotal() { return totalVotes() - blindCount(); }
+        /** #514: models NOT asked because the verdict was already fixed (lazy tie-breaker). They count as VISIBLE so the
+         *  quorum floor (visible >= quorumMin) is unchanged; they never count as a vote (approve, reject or abstain). */
+        public final java.util.Set<String> skippedDecided = ConcurrentHashMap.newKeySet();
+        public int visibleTotal() { return totalVotes() - blindCount() + skippedDecided.size(); }
         /** REAL votes: approve + reject — never blind, abstain or scripted casts. */
         public int realVotes()    { return approveCount() + rejectCount(); }
 
@@ -119,6 +132,10 @@ public class WeightedQuorumVote {
     private boolean fowEnabled = true;
     /** Optional sink for every cast vote (AgentManager wires → telemetry.db). */
     private volatile Consumer<VoteQualityLedger.VoteRecord> voteSink;
+    /** #514: models in registration order (ask order for the lazy tie-breaker path). */
+    private final java.util.List<String> askOrder = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** #514: the tie-breaker model, or null (null = ask every visible voter, the old behaviour). */
+    private volatile String tieBreaker;
 
     public WeightedQuorumVote() { this(1, 3, 2); }
     public WeightedQuorumVote(int fowHop, int quorumMin, int approveMin) {
@@ -127,6 +144,12 @@ public class WeightedQuorumVote {
 
     public void setModelPosition(String name, int q, int r) {
         models.put(name, new ModelPosition(name, new HexCoord(q, r)));
+        if (!askOrder.contains(name)) askOrder.add(name);   // #514: remember registration order
+    }
+
+    /** #514: name the tie-breaker (asked last, and only when the other two voters do not already agree). null clears it. */
+    public void setTieBreaker(String model) {
+        this.tieBreaker = (model == null || model.trim().isEmpty()) ? null : model;
     }
 
     public Proposal registerProposal(String id, String text, HexCoord hex) {
@@ -313,6 +336,12 @@ public class WeightedQuorumVote {
         }
     }
 
+    /** Submits one ballot to a model; ModelScheduler::submitVote in production, canned answers in the hardening cases. */
+    @FunctionalInterface
+    public interface VoteSubmitter {
+        java.util.concurrent.CompletableFuture<String> submit(String model, String prompt);
+    }
+
     /**
      * #101 (kanban CARD-Q1): vote ONE proposal instead of the whole registry.
      * actualVoteAll iterated proposals × models with a 30s wait per ballot;
@@ -321,17 +350,28 @@ public class WeightedQuorumVote {
      * O(models) per decision, independent of registry size.
      */
     public WeightedQuorumVote.QuorumResult actualVote(String proposalId, ModelScheduler scheduler) {
+        return actualVote(proposalId, (m, pr) -> scheduler.submitVote(m, pr, null));
+    }
+
+    public WeightedQuorumVote.QuorumResult actualVote(String proposalId, VoteSubmitter submitter) {
         Proposal p = proposals.get(proposalId);
         if (p == null) return null; // evicted between register and vote
-        for (ModelPosition mp : models.values()) {
+        boolean lazy = lazyTieActive();
+        String tie = tieBreaker;
+        for (ModelPosition mp : askSequence(lazy)) {
             if (!isVisible(p.hex, mp.name)) {
                 castOrSkip(proposalId, mp.name, Vote.BLIND, VoteQualityLedger.BLIND);
+                continue;
+            }
+            // #514 lever 1: the tie-breaker is skipped when it cannot change the verdict.
+            if (lazy && mp.name.equals(tie) && tieBreakerDecided(p, tie)) {
+                p.skippedDecided.add(mp.name);
                 continue;
             }
             long t0 = System.currentTimeMillis();
             String resp;
             try {
-                var future = scheduler.submitVote(mp.name, buildVotingPrompt(p, mp.name), null);
+                var future = submitter.submit(mp.name, buildVotingPrompt(p, mp.name));
                 resp = future.get(VOTE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
             } catch (java.util.concurrent.TimeoutException e) {
                 castOrSkip(proposalId, mp.name, Vote.ABSTAIN, VoteQualityLedger.ABSTAIN_TIMEOUT, VOTE_TIMEOUT_MS);
@@ -348,6 +388,52 @@ public class WeightedQuorumVote {
             chargeVoteTax(mp.name, buildVotingPrompt(p, mp.name), resp);
         }
         return calculateQuorum(proposalId);
+    }
+
+    /** True when the lazy tie-breaker path applies: a tie-breaker is named, the roster is exactly three voters, and the
+     *  quorum constants make the skip verdict-preserving (approveMin 2 over weights 1.0-1.5, quorumMin 3). */
+    private boolean lazyTieActive() {
+        String t = tieBreaker;
+        return LAZY_TIE && t != null && models.size() == 3 && models.containsKey(t)
+            && approveMin == 2 && quorumMin == 3 && askOrder.size() == 3;
+    }
+
+    /** Ask order: lazy path = the two other voters in registration order, then the tie-breaker; otherwise the old
+     *  models.values() order, unchanged. */
+    private List<ModelPosition> askSequence(boolean lazy) {
+        List<ModelPosition> seq = new ArrayList<>();
+        if (lazy) {
+            String t = tieBreaker;
+            for (String n : askOrder) {
+                ModelPosition m = models.get(n);
+                if (m != null && !n.equals(t)) seq.add(m);
+            }
+            ModelPosition tm = models.get(t);
+            if (tm != null) seq.add(tm);
+            if (seq.size() == models.size()) return seq;
+            seq.clear();   // registry out of step with the map: fall back to the old order
+        }
+        seq.addAll(models.values());
+        return seq;
+    }
+
+    /** The tie-breaker cannot change the verdict when the other two voters cast the SAME real vote.
+     *  Two APPROVEs weigh at least 2.0 (each 1.0-1.5), so a third vote of any kind leaves APPROVED standing. Two
+     *  REJECTs leave weightedApprove at 0 and a lone third APPROVE weighs at most 1.5, below approveMin 2, so REJECTED
+     *  stands. Real votes are already at REAL_VOTE_MIN, and the skipped model counts as visible, so NO_QUORUM cannot
+     *  appear either. Anything else (a split, an abstain, a blind vote) asks the tie-breaker as before. */
+    private boolean tieBreakerDecided(Proposal p, String tie) {
+        Vote first = null;
+        int seen = 0;
+        for (String n : models.keySet()) {
+            if (n.equals(tie)) continue;
+            Vote v = p.votes.get(n);
+            if (v != Vote.APPROVE && v != Vote.REJECT) return false;
+            if (first == null) first = v;
+            else if (v != first) return false;
+            seen++;
+        }
+        return seen == 2;
     }
     private Vote castOrSkip(String proposalId, String modelName, Vote intent, String outcome) {
         return castOrSkip(proposalId, modelName, intent, outcome, 0L);
@@ -515,6 +601,8 @@ public class WeightedQuorumVote {
         public final Map<String, Vote> voteMap;
         /** Model → decision outcome label (VoteQualityLedger vocabulary). */
         public final Map<String, String> voteOutcomes;
+        /** #514: models not asked because the verdict was already fixed (lazy tie-breaker); empty otherwise. */
+        public final List<String> skipped;
 
         QuorumResult(Proposal p, Map<String, ModelPosition> models, int qMin, int aMin) {
             proposalId = p.id; text = p.text; hexKey = p.hex.key(); proposalType = p.proposalType;
@@ -529,6 +617,7 @@ public class WeightedQuorumVote {
             // TASK_0128 redo: per-agent vote map for ledger-derived analysis.
             voteMap = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(p.votes));
             voteOutcomes = Collections.unmodifiableMap(new LinkedHashMap<>(p.voteOutcomes));
+            skipped = Collections.unmodifiableList(new ArrayList<>(new java.util.TreeSet<>(p.skippedDecided)));
 
             visibleModels = new ArrayList<>(); blindModels = new ArrayList<>();
             double pulseSum = 0; int pulseCount = 0;
@@ -545,7 +634,8 @@ public class WeightedQuorumVote {
             // t_740fa7c6: ASCII-only — check/cross/fog glyphs mangle via cp1252.
             // t_deed6566 union: abstain ballot labeled in the tally; real votes decide.
             return String.format("Quorum[#%s: %s] %s ok:%d no:%d blind:%d abstain:%d real:%d (w:%.2f) pulse:%.2f visible:%s",
-                proposalId, typeAndText, status, approve, reject, blind, abstain, real, weightedApprove, avgPulsePhase, visibleModels);
+                proposalId, typeAndText, status, approve, reject, blind, abstain, real, weightedApprove, avgPulsePhase, visibleModels)
+                + (skipped.isEmpty() ? "" : " skipped:" + skipped);
         }
     }
 
