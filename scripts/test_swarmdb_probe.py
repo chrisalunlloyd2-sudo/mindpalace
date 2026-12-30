@@ -165,6 +165,12 @@ class PerStore(unittest.TestCase):
         self.assertIn("limit 750.0", self.timed("actionstore", [1] * 7, 800)["reason"])
         self.assertIn("limit 250.0", self.timed("gemstore", [1] * 7, 800)["reason"])
 
+    def test_the_read_reason_names_the_limit_of_that_store_too(self):
+        cfg = dict(CFG, per_store={"gemstore": {"slow_read_p95_ms": 500.0}})
+        slow = [1, 1, 1, 1, 600]
+        self.assertIn("limit 500.0", self.timed("gemstore", slow, 1, cfg)["reason"])
+        self.assertIn("limit 50.0", self.timed("giststore", slow, 1, cfg)["reason"])
+
     def test_a_store_without_an_entry_uses_the_default_and_a_config_without_per_store_still_works(self):
         self.assertEqual((100.0, 250.0), P.limits(self.SHIPPED, "some-new-store"))
         self.assertEqual((50.0, 100.0), P.limits(CFG, "actionstore"))
