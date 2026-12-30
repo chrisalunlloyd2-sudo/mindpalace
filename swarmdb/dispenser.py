@@ -62,6 +62,7 @@ class Dispenser:
         self.group_commit = (log_sink is None) if group_commit is None else bool(group_commit)
         self._alock = threading.RLock()                  # one writer at a time on the actionstore connection: group leader and outbox drain
         self._connlock = threading.RLock()               # two first uses of a store must not open it twice (the lost connection is never closed)
+        self._slocks, self._slocks_mu = {}, threading.Lock()   # one lock per store CONNECTION: threads share it, and a connection holds one transaction at a time
         self._pending, self._drained_at, self.drain_failures = {}, {}, 0
         self.registry = registry
         self.spec = stores.load_spec() if registry is None else registry_mod.bind(stores.load_spec(), registry)
@@ -76,6 +77,16 @@ class Dispenser:
         if self.group_commit and hasattr(log_sink, "many"):
             self.group = log_sink = actionlog.GroupSink(log_sink, int(self.cfg.get("group_commit_rows", self.spec["batch_max"])))
         self.log = actionlog.ActionLog(log_sink, self._infra, clock)
+
+    def _slock(self, store):
+        """The lock for one store's shared connection. Every use of that connection (a deposit's transaction, a read, the outbox drain) holds it,
+        or one thread's BEGIN lands inside another's and the commits cross. Order: take the connection FIRST (self._conn), then this lock,
+        then self._alock; nothing that holds this lock asks for self._conn."""
+        with self._slocks_mu:
+            lk = self._slocks.get(store)
+            if lk is None:
+                lk = self._slocks[store] = threading.RLock()
+            return lk
 
     def _conn(self, store):
         with self._connlock:
@@ -101,10 +112,11 @@ class Dispenser:
         moved, names = 0, [store] if store else [s for s in self._conns if s != "actionstore"]
         for s in names:
             try:
-                conn, size, target = self._conns[s], int(self.spec["batch_max"]), self._conn("actionstore")     # opened BEFORE the writer lock is taken
-                for _ in range(-(-stores.outbox_pending(conn) // size)):          # as many batches as were waiting: a drain that removes nothing cannot loop forever
-                    with self._alock:
-                        moved += stores.outbox_drain(conn, s, target, self._log_token)
+                conn, size, target = self._conns[s], int(self.spec["batch_max"]), self._conn("actionstore")     # opened BEFORE any lock is taken
+                with self._slock(s):                                                 # two drains of one outbox would write its rows twice
+                    for _ in range(-(-stores.outbox_pending(conn) // size)):          # as many batches as were waiting: a drain that removes nothing cannot loop forever
+                        with self._alock:
+                            moved += stores.outbox_drain(conn, s, target, self._log_token)
             except Exception:
                 self.drain_failures += 1
             self._pending[s], self._drained_at[s] = 0, self.clock()
@@ -146,9 +158,11 @@ class Dispenser:
         rec["corr"] = corr
         rec.setdefault("ts", int(self.clock()))
         row = self.log.build(who, "deposit", store, rec.get("regions"), 1, True, rec.get("id"), corr) if self.outbox else None
+        conn = self._conn(store)
         try:
-            stores.put(self._conn(store), store, rec, self.token, hold_sink=self.log.event,
-                       after=(lambda c: stores.outbox_put(c, row)) if row else None)
+            with self._slock(store):
+                stores.put(conn, store, rec, self.token, hold_sink=self.log.event,
+                           after=(lambda c: stores.outbox_put(c, row)) if row else None)
         except Exception as e:
             self.log.log(who, "deposit", store, regions or None, 0, False, type(e).__name__, corr)
             raise
@@ -177,9 +191,11 @@ class Dispenser:
             rec.setdefault("ts", now)
             out.append(rec)
         row = self.log.build(who, "deposit", store, regions or None, len(out), True, f"batch of {len(out)}", corr) if self.outbox else None
+        conn = self._conn(store)
         try:
-            n = stores.put_many(self._conn(store), store, out, self.token, hold_sink=self.log.event, corr=corr,
-                                after=(lambda c: stores.outbox_put(c, row)) if row else None)
+            with self._slock(store):
+                n = stores.put_many(conn, store, out, self.token, hold_sink=self.log.event, corr=corr,
+                                    after=(lambda c: stores.outbox_put(c, row)) if row else None)
         except Exception as e:
             self.log.log(who, "deposit", store, regions or None, 0, False, type(e).__name__, corr)
             raise
@@ -196,7 +212,9 @@ class Dispenser:
         (supersede, don't edit). Returns the codes added."""
         recs = records if records is not None else schema.load_vocabulary()[1]
         corr = corr or actionlog.new_corr("vocab", self.clock)
-        have = {r["id"] for r in stores.query(self._conn("gemstore"), kind="region", limit=10000)}
+        gconn = self._conn("gemstore")
+        with self._slock("gemstore"):
+            have = {r["id"] for r in stores.query(gconn, kind="region", limit=10000)}
         added = []
         for r in recs:
             code = r["regions"][0]
@@ -212,7 +230,9 @@ class Dispenser:
         conn, k = self._conn(store), self.cfg["candidates_per_store"]
         seen, out = set(), []
         for order in ("weight", "ts"):
-            for r in stores.query(conn, regions=regions, limit=k, order=order, exclude_kinds=self.cfg.get("exclude_kinds")):
+            with self._slock(store):                                        # a read on the shared connection must not run inside another thread's transaction
+                found = stores.query(conn, regions=regions, limit=k, order=order, exclude_kinds=self.cfg.get("exclude_kinds"))
+            for r in found:
                 if r["id"] not in seen:
                     seen.add(r["id"])
                     r["store"] = store
