@@ -99,6 +99,11 @@ class Rejections(unittest.TestCase):
         self.assertTrue(any("unknown store 'banana'" in p for p in problems(entry(stores_read=["banana"]))))
         self.assertTrue(any("unknown region code" in p for p in problems(entry(regions=["nowhere"]))))
 
+    def test_a_store_or_alias_named_twice_in_one_list_is_refused(self):
+        self.assertTrue(any("repeats a name" in p for p in problems(entry(stores_read=["gemstore", "gemstore"]))))
+        self.assertTrue(any("repeats a name" in p for p in problems(entry(stores_deposit=["giststore", "giststore"]))))
+        self.assertEqual([], [p for p in problems(entry(stores_read=["gemstore", "giststore"]))], "two different stores are fine")
+
     def test_an_entry_with_no_store_at_all_is_refused(self):
         self.assertTrue(any("lists no store" in p for p in problems(entry(stores_read=[], stores_deposit=[]))))
 
