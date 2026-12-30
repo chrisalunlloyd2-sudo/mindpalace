@@ -514,7 +514,7 @@ class Skimmable(Base):
         self.assertLessEqual(max(len(h) for h in self.heads(pkt)), 80, "a typical header is one short line")
 
     def test_the_worst_case_header_is_still_one_line_and_the_cost_of_bodies_is_known(self):
-        """Measured 2026-12-29: 13 of 60 shown, headers 326 of 600 tokens, 3 bodies 244 tokens (41 percent). Proposed in the backlog, not changed here."""
+        """Measured 2026-12-29: 12 of 60 shown, headers 323 of 600 tokens (54 percent), 3 bodies 244 tokens (41 percent). A body cap of 160 shows 16; not changed here."""
         self.seed_worst()
         pkt = self.packet()
         heads = self.heads(pkt)
