@@ -6,6 +6,7 @@
     python -m swarmdb.proof stalls  --dir SCRATCH      # #516: where does a commit spend its time? raw disk fsync vs SQLite commit, FULL vs NORMAL, batched
     python -m swarmdb.proof growth  --dir SCRATCH      # #517: bytes per record per store, slope, projected size at the caps
     python -m swarmdb.proof sizes   --dir SCRATCH      # #518: packet bytes and tokens at top-5/10/20 hits against the budget
+    python -m swarmdb.proof spot    --dir SCRATCH --region smoother   # one packet for a named region, header lines only, and whether each carries that region (exit 0 fit, 1 not, 2 unknown region)
 Set SWARMDB_DATA to the private data folder to use the real vocabulary and roster.
 """
 import argparse
@@ -346,19 +347,69 @@ def cmd_sizes(a):
         disp.close()
 
 
+def spot(disp, asker, region):
+    """One packet for a NAMED region, reduced to its title and header lines (bodies and the footer left out), with a check that every
+    header carries that region. Two independent readings of the same packet must agree: the region field printed in each header line,
+    and the packet's own item list. -> dict; fit_ok is True only when there is at least one header and all of both readings fit."""
+    codes, _ = stores.vocabulary()
+    if region not in codes:
+        raise ValueError("unknown region %r (known: %s)" % (region, ", ".join(sorted(codes))))
+    pkt = disp.dispense(asker, regions=[region])
+    lines = pkt.text.splitlines()
+    heads = [ln for ln in lines if ln.startswith("[")]                           # a header line starts "[store] id | ..."; a body starts with spaces
+    printed = [region in ln.split(" | ")[2].split("+") for ln in heads]
+    listed = [region in i["regions"] for i in pkt.items]
+    return {"title": lines[0], "headers": heads, "printed_fit": printed, "listed_fit": listed, "tokens": pkt.tokens, "budget": pkt.budget,
+            "candidates": pkt.candidates, "fit_ok": bool(heads) and all(printed) and all(listed) and len(heads) == len(pkt.items)}
+
+
+def cmd_spot(a):
+    d = _fresh(a.dir)
+    lib_dir = d / "live"
+    spec = stores.load_spec()
+    for name in spec["stores"]:
+        stores.connect(name, lib_dir, spec=spec).close()
+    _seed(d, n_each=a.records if a.records < 2000 else 200)
+    ros = rosterlib.Roster(rosterlib.load_roster(schema.data_dir() / "roster.jsonl"))
+    disp = dispenser.Dispenser(lib_dir, roster=ros)
+    try:
+        try:
+            r = spot(disp, a.asker, a.region)
+        except ValueError as e:
+            print(e)
+            return 2
+    finally:
+        disp.close()
+    return print_spot(r, a.region)
+
+
+def print_spot(r, region):
+    """The report: the title and header lines, then one summary line. -> exit code 0 fit, 1 not."""
+    print("note: a temp store seeded with synthetic records, not live data")
+    print(r["title"])
+    for h in r["headers"]:
+        print(h)
+    ok = sum(r["printed_fit"])
+    print("region-fit: %d of %d headers carry %r (printed field) | packet item list agrees: %s | tokens %d/%d | candidates %d | %s" % (
+        ok, len(r["headers"]), region, "yes" if all(r["listed_fit"]) else "NO", r["tokens"], r["budget"], r["candidates"],
+        "FIT" if r["fit_ok"] else ("NO HEADERS" if not r["headers"] else "NOT FIT")))
+    return 0 if r["fit_ok"] else 1
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="swarmdb.proof")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name, fn in (("stores", cmd_stores), ("drill", cmd_drill), ("packet", cmd_packet), ("stalls", cmd_stalls), ("growth", cmd_growth), ("sizes", cmd_sizes)):
+    for name, fn in (("stores", cmd_stores), ("drill", cmd_drill), ("packet", cmd_packet), ("stalls", cmd_stalls), ("growth", cmd_growth), ("sizes", cmd_sizes), ("spot", cmd_spot)):
         p = sub.add_parser(name)
         p.add_argument("--dir", required=True)
         p.add_argument("--records", type=int, default=2000)
         p.add_argument("--seconds", type=float, default=60.0)
         p.add_argument("--asker", default="dispenser")
+        p.add_argument("--region", default="smoother", help="spot: the region code to dispense for")
         p.set_defaults(fn=fn)
     a = ap.parse_args(argv)
-    a.fn(a)
+    return a.fn(a)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
