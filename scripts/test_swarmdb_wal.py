@@ -70,11 +70,13 @@ class ReadersAreNeverBlocked(Base):
         stores.put(w, "gemstore", rec(1), TOK)
         r.execute("BEGIN")
         r.execute("SELECT COUNT(*) FROM records").fetchone()      # an open read snapshot
-        t = time.perf_counter()
-        stores.put(w, "gemstore", rec(2), TOK)
-        waited = (time.perf_counter() - t) * 1000
+        st = guard.Stats()
+        stores.put(w, "gemstore", rec(2), TOK, stats=st)
         r.execute("COMMIT")
-        self.assertLess(waited, 500, f"writer waited {waited:.0f} ms behind an open reader")
+        # what is measured is the wait for the write slot (BEGIN IMMEDIATE), not the whole put: the put also ends in a disk flush
+        # (synchronous=FULL), and on a saturated disk one flush alone took over a second in the re-run series
+        self.assertEqual([], st.errors)
+        self.assertLess(st.waits[0], 500, f"writer waited {st.waits[0]:.0f} ms for the slot behind an open reader")
         self.assertEqual(2, stores.count(r))
 
 
@@ -91,28 +93,40 @@ class WritersQueueForAtMostTheBusyTimeout(Base):
         th.start()
         started.wait(5)
         st = guard.Stats()
-        t = time.perf_counter()
         stores.put(b, "gemstore", rec(1), TOK, stats=st)
-        total = (time.perf_counter() - t) * 1000
         th.join(5)
         self.assertEqual([], st.errors)
         self.assertGreaterEqual(st.waits[0], 150, "it should have queued behind the holder")
-        self.assertLess(total, 2000, "and never longer than the busy timeout")
+        # the busy timeout bounds the wait for the slot; the put's own disk flush comes after it and is not part of the contract
+        self.assertLess(st.waits[0], 2000, "and the wait for the slot is never longer than the busy timeout")
 
     def test_past_the_timeout_it_errors_after_about_the_timeout_not_forever(self):
         a, b = self.conn(300), self.conn(300)
-        started = threading.Event()
-        th = threading.Thread(target=self.hold_slot, args=(a, 1500, started))
+        started, release = threading.Event(), threading.Event()
+
+        def hold():                                                  # held until the test lets go: a late thread cannot make the holder leave early
+            with guard.txn(a, "holder", "gemstore", threshold_ms=10 ** 6):
+                started.set()
+                release.wait(30)
+        th = threading.Thread(target=hold)
         th.start()
         started.wait(5)
+        watchdog = threading.Timer(10.0, release.set)                # a hang shows up as a long wait, not as a stuck test run
+        watchdog.start()
         st = guard.Stats()
         t = time.perf_counter()
-        with self.assertRaises(sqlite3.OperationalError) as cm:
-            stores.put(b, "gemstore", rec(1), TOK, stats=st)
-        waited = (time.perf_counter() - t) * 1000
-        th.join(5)
+        try:
+            with self.assertRaises(sqlite3.OperationalError) as cm:
+                stores.put(b, "gemstore", rec(1), TOK, stats=st)
+            waited = (time.perf_counter() - t) * 1000
+            held = not release.is_set()
+        finally:
+            watchdog.cancel()
+            release.set()
+            th.join(30)
+        self.assertTrue(held, "the error came while the holder still held the slot, so it is the timeout's")
         self.assertIn("locked", str(cm.exception))
-        self.assertTrue(250 <= waited < 1400, f"waited {waited:.0f} ms against a 300 ms timeout (the holder lets go at 1500 ms)")
+        self.assertTrue(250 <= waited < 3000, f"waited {waited:.0f} ms against a 300 ms timeout (the holder never lets go during the wait)")
         self.assertEqual(1, len(st.errors))
         self.assertEqual(0, stores.count(self.conn()), "the refused write left nothing behind")
 
