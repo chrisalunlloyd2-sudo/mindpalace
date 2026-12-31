@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   greet:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, viper-local]
     steps:
       - name: Welcome first-time contributors + route to feedback
         uses: actions/github-script@v7
