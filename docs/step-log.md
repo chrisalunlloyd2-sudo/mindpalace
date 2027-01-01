@@ -101,3 +101,8 @@
 ## 2026-10-21 sweep status: #14 CLOSED + #32 fix shipped
 - #14 SHIPPED (c98a229): ESC options e2e capture — waypoints 22–29 drive all 8 pages to labels 23_options_main…30_options_theme; two flush races caught and fixed (exit-before-flush → default flush-wait; page-late off-by-one 24–30 → per-case page-hold until pendingShotLabel flush). Gate VERIFY-PASS exit 0 + 8/8 pages vision-verified content-correct. README captions + docs/screenshots (git add -f). Issue closed completed (comment 6312073310), push verified 832c586..c98a229.
 - #32 FIX SHIPPED (27c63cc): Options volume knobs persist across restarts — new AudioSettings helper (~/.mindpalace/settings.properties, PortalTheme #139 pattern, load-merge-store, best-effort/never blocks), AudioEngine+MusicEngine load stored values at construct, menu knob writes persist on change; selftest ESC-menu check now asserts file==knob after adjust, then restores. selftest 87/0 PASS. Push verified c98a229..27c63cc.
+
+## 2027-01-01 Step 209 daily capacity check (botforge deterministic)
+- Measured at: 2027-01-01 13:52:38 local | resident models (1): qwen2.5:0.5b (cap 2: True)
+- Free RAM: 4063 MB | budget engine present: True | ledger recent: {"job": "union-deploy-package", "cls": "heavy", "reason": "disk: queue 21 over ceiling 8 (models are paging off the HDD)", "wait": 120, "ev"
+- Law compliance: <=2 resident = True; OLLAMA_NO_CLOUD untouched; no `ollama serve` started; no OLLAMA_* vars set by this job.
