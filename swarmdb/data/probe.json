@@ -1,0 +1,13 @@
+{
+  "schema_version": 2,
+  "note": "thresholds are picks; a store is flagged SLOW well before it is DOWN",
+  "basis": "measured 2026-12-29 with durability FULL on a saturated disk: a batch of 200 holds the write slot p50 81 ms, p95 112 ms (so 250 ms for the four stores written in batches); a single commit under six readers is p95 455-568 ms (so 750 ms for the two stores written one record at a time); reader p95 19-45 ms, p99 up to 240 ms (so 100 ms); the old 50 ms read and 100 ms slot limits called a store slow whenever a commit was in flight",
+  "samples": 7,
+  "slow_read_p95_ms": 100.0,
+  "slow_slot_ms": 250.0,
+  "per_store": {
+    "actionstore": {"slow_slot_ms": 750.0},
+    "rememberwhen": {"slow_slot_ms": 750.0}
+  },
+  "down_ms": 5000.0
+}

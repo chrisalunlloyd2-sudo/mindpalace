@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "note": "Reconciled 2026-12-29 against the delivered store table (six stores, own file each, WAL, short transactions, busy_timeout, no exclusive lock outside an announced window). Durability wins: synchronous=FULL for all six; latency is measured and reported, never bought by trading durability (a store may be re-classed read-only cache only by a later proof with numbers, as its own card). Edit this file, not the code.",
+  "writers": ["dispenser", "dbwarden", "actionlog", "rememberwhen"],
+  "pragmas": {"journal_mode": "WAL", "synchronous": "FULL", "busy_timeout_ms": 5000, "wal_autocheckpoint_pages": 1000, "foreign_keys": "ON"},
+  "hold_threshold_ms": 250,
+  "batch_max": 200,
+  "restore_drill": {"max_age_s": 129600, "pick": true, "basis": "one drill per store per night (86400 s) plus a 12 h grace; a drill takes 0.8-1.7 s per small store in the drill proof"},
+  "size_caps": {"wal_warn_bytes": 8388608, "warn_fraction": 0.8, "pick": true, "rotate_basis": "the action log is rotated at 96 MiB (75 percent of its 128 MiB cap, so 32 MiB or 25 percent stays free); at the assumed 8-12 MB a day that is 2.7 to 4 days of growth after the trigger, and at the measured 655 bytes a record 96 MiB is about 154,000 records; picked 2026-12-29 from the growth proof", "basis": "measured bytes per record (proof growth): gem 568, gist 459, seal 459, script 2441, memory 524, action 655; a cap is the size one dated snapshot can be copied and verified in about 9 minutes at the measured drill rate, and 3x the projected size at the hard cap for the decaying store"},
+  "common_tables": [
+    "CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY, ts INTEGER NOT NULL, source TEXT NOT NULL, weight REAL, corr TEXT, kind TEXT, body TEXT, meta TEXT)",
+    "CREATE TABLE IF NOT EXISTS record_regions (record_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE, region TEXT NOT NULL, PRIMARY KEY (record_id, region))",
+    "CREATE INDEX IF NOT EXISTS idx_regions_region ON record_regions(region, record_id)",
+    "CREATE INDEX IF NOT EXISTS idx_records_ts ON records(ts)",
+    "CREATE INDEX IF NOT EXISTS idx_records_source ON records(source, ts)",
+    "CREATE INDEX IF NOT EXISTS idx_records_corr ON records(corr)",
+    "CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+  ],
+  "stores": {
+    "gemstore": {
+      "file": "gemstore.sqlite", "weight": "required", "corr": "optional", "max_bytes": 134217728,
+      "holds": "gems in the task shape, one record each, plus query preferences, procedures and standing decisions; the region vocabulary is kept here as records of kind region",
+      "kinds": ["gem", "preference", "procedure", "decision", "region"],
+      "query_surface": ["by_region", "top_weight", "recent", "by_kind"],
+      "extra_tables": []
+    },
+    "giststore": {
+      "file": "giststore.sqlite", "weight": "optional", "corr": "optional", "max_bytes": 134217728,
+      "holds": "gists and fact-verbs, including dream-lab tries; code snippets and small proven facts",
+      "kinds": ["gist", "fact", "dream-try", "snippet"],
+      "query_surface": ["by_region", "by_source", "recent", "by_kind"],
+      "extra_tables": []
+    },
+    "nmctstore": {
+      "file": "nmctstore.sqlite", "weight": "optional", "corr": "optional", "max_bytes": 134217728,
+      "holds": "NMCT seals and NMTD failures: has this been proven, or has it failed (the newest verdict on a subject decides)",
+      "kinds": ["seal", "failure"],
+      "query_surface": ["by_region", "by_source", "recent", "proof_status"],
+      "extra_tables": [
+        "CREATE INDEX IF NOT EXISTS idx_nmct_subject ON records(json_extract(meta, '$.subject'), ts)"
+      ]
+    },
+    "scriptstore": {
+      "file": "scriptstore.sqlite", "weight": "none", "corr": "optional", "max_bytes": 134217728,
+      "holds": "script records indexed by name, purpose and language, versioned: one record per version (meta carries name, version, language, purpose)",
+      "kinds": ["script"],
+      "script_index": true,
+      "query_surface": ["by_name", "by_purpose", "by_language", "latest_version"],
+      "extra_tables": [
+        "CREATE TABLE IF NOT EXISTS script_versions (record_id TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE, name TEXT NOT NULL, version INTEGER NOT NULL, language TEXT NOT NULL, purpose TEXT NOT NULL DEFAULT '', sha256 TEXT NOT NULL, UNIQUE (name, version))",
+        "CREATE INDEX IF NOT EXISTS idx_scripts_purpose ON script_versions(purpose)",
+        "CREATE INDEX IF NOT EXISTS idx_scripts_language ON script_versions(language, name)"
+      ]
+    },
+    "rememberwhen": {
+      "file": "rememberwhen.sqlite", "weight": "required", "corr": "optional", "max_bytes": 16777216,
+      "holds": "timestamped decaying entries: weight halves per class half-life, refreshed on re-access, pruned at a floor and a hard cap; things that do not decay belong in the gem or seal stores",
+      "kinds": ["memory"],
+      "query_surface": ["by_region", "top_effective_weight", "due_for_prune"],
+      "extra_tables": [
+        "CREATE TABLE IF NOT EXISTS memory_state (record_id TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE, class TEXT NOT NULL, w0 REAL NOT NULL, last_access_ts INTEGER NOT NULL, access_count INTEGER NOT NULL DEFAULT 0)",
+        "CREATE INDEX IF NOT EXISTS idx_memory_class ON memory_state(class)"
+      ]
+    },
+    "actionstore": {
+      "file": "actionstore.sqlite", "weight": "none", "corr": "required", "max_bytes": 134217728, "rotate_bytes": 100663296,
+      "holds": "the action log: every agent and system action with a correlation id, who did what, when, and the result (every dispense, deposit, maintenance step, page and slow-holder event)",
+      "kinds": ["dispense", "deposit", "deny-dispense", "deny-deposit", "slow-holder", "maintenance", "page"],
+      "query_surface": ["by_who", "by_verb", "by_corr", "recent", "slow_holders"],
+      "extra_tables": [
+        "CREATE INDEX IF NOT EXISTS idx_actions_kind ON records(kind, ts)"
+      ]
+    }
+  }
+}
