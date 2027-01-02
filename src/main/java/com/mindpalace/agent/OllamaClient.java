@@ -303,10 +303,29 @@ public class OllamaClient {
         }
     }
 
+    /** HTTP read timeout floor in seconds (the historical value). */
+    static final int READ_TIMEOUT_FLOOR_S = 120;
+
+    /** #514 lever 2: the HTTP read timeout must not end before the vote wait (-Dmindpalace.vote.timeoutMs) does. At a fixed
+     *  120 s the client hung up on cold loads (30-110 s measured, longer under queueing) while the vote would still have
+     *  waited, which aborts the load on the server and throws the work away. Result = max(120 s, vote wait + 10 s margin),
+     *  capped at 600 s; -Dmindpalace.ollama.readTimeoutSec=N overrides. Without the vote flag it stays 120 s. */
+    public static int readTimeoutSeconds() {
+        return readTimeoutSecondsFor(Long.getLong("mindpalace.vote.timeoutMs", 30_000L),
+            Long.getLong("mindpalace.ollama.readTimeoutSec", 0L));
+    }
+
+    /** Pure form of readTimeoutSeconds(), for the hardening cases. */
+    public static int readTimeoutSecondsFor(long voteTimeoutMs, long overrideSec) {
+        long s = overrideSec > 0 ? overrideSec
+            : Math.max((long) READ_TIMEOUT_FLOOR_S, (Math.max(0L, voteTimeoutMs) + 999L) / 1000L + 10L);
+        return (int) Math.min(600L, s);
+    }
+
     public OllamaClient() {
         http = new OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
+            .readTimeout(readTimeoutSeconds(), TimeUnit.SECONDS)
             .build();
     }
 

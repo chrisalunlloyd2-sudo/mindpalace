@@ -294,6 +294,8 @@ public class AgentManager {
             quorum.setModelPosition(voters.get(i), h[0], h[1]);
         }
         log("[AgentManager] quorum voters " + voters);
+        // #514: ask the tie-breaker last, and only when the other two voters do not already agree.
+        if (voters.size() == 3 && voters.contains(TIE_MODEL)) quorum.setTieBreaker(TIE_MODEL);
 
         // LoRA: start on CODE (the tool agent's primary domain).
         lora.switchAdapter(AdapterType.CODE);
