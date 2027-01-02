@@ -56,15 +56,24 @@ public final class SplashScreen {
         Vector3f front = cam.getFront();
         Vector3f up = cam.getUp();
         Vector3f anchor = new Vector3f(camPos).add(new Vector3f(front).mul(2.4f));
+        Vector3f right = cam.getRight();
 
-        font.renderBillboard("MINDPALACE",
-            new Vector3f(anchor).add(new Vector3f(up).mul(0.20f)),
-            0.115f, new Vector3f(1f, 0.84f, 0.35f), proj, view, camPos);
-        font.renderBillboard("your repositories, as rooms",
-            new Vector3f(anchor).sub(new Vector3f(up).mul(0.05f)),
-            0.042f, new Vector3f(0.75f, 0.78f, 0.85f), proj, view, camPos);
-        font.renderBillboard("PRESS ANY KEY",
-            new Vector3f(anchor).sub(new Vector3f(up).mul(0.22f)),
-            0.055f, new Vector3f(1f, 1f, 1f), proj, view, camPos);
+        // The anchor is the screen centre. Each line is centred on it across, and the three-line block is centred on it
+        // up and down (glyph quads are 1.6 x the char size tall and rise from their origin): offsets solved with
+        // scripts/player_view_projection.py, held to 2% of the viewport by scripts/test_player_view_centering.py.
+        centered(font, "MINDPALACE", anchor, right, up, 0.118f, 0.115f, new Vector3f(1f, 0.84f, 0.35f), proj, view, camPos);
+        centered(font, "your repositories, as rooms", anchor, right, up, -0.132f, 0.042f, new Vector3f(0.75f, 0.78f, 0.85f), proj, view, camPos);
+        centered(font, "PRESS ANY KEY", anchor, right, up, -0.302f, 0.055f, new Vector3f(1f, 1f, 1f), proj, view, camPos);
+    }
+
+    /** One billboard line centred across the anchor. renderBillboard places glyph i at position + right * (i * size), so a
+     *  string starts AT its position and runs right (its own comment says it centres; the code does not). Starting half the
+     *  string's width to the left centres it. If renderBillboard is ever made to centre, delete this shift: the centering
+     *  test evaluates both and fails when they stack. */
+    private static void centered(FontRenderer font, String text, Vector3f anchor, Vector3f right, Vector3f up, float upOffset,
+                                 float size, Vector3f color, Matrix4f proj, Matrix4f view, Vector3f camPos) {
+        Vector3f at = new Vector3f(anchor).add(new Vector3f(up).mul(upOffset))
+            .sub(new Vector3f(right).mul(text.length() * size / 2f));
+        font.renderBillboard(text, at, size, color, proj, view, camPos);
     }
 }

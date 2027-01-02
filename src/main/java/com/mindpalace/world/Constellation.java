@@ -103,6 +103,15 @@ public final class Constellation {
         {24f, -10f}, {-34f, -6f}, {0f, -20f}, {40f, -18f},
     };
 
+    /**
+     * Layout recentre, metres on the sky plane (x right, y up), added to every star. Aiming the camera straight at the layout
+     * origin (yaw 180, the way a player faces the field) must frame the field centred: the stars' bounding box, projected
+     * through the shipped camera, sits on the viewport centre. The raw layout was lopsided: its stars' own bounding box is
+     * centred 1.55 m right of and 9.83 m above the origin, and once perspective is applied the field sat 3.56% of the viewport
+     * width right of centre. Solved with scripts/player_view_projection.py; scripts/test_player_view_centering.py holds it to 2%.
+     */
+    private static final float LAYOUT_SHIFT_X = -3.63f, LAYOUT_SHIFT_Y = -0.27f;
+
     private Constellation() {}
 
     /**
@@ -125,8 +134,8 @@ public final class Constellation {
         for (int p = 0; p < PATTERNS.length; p++) {
             Pattern pat = PATTERNS[p];
             float[] a = ANCHORS[p % ANCHORS.length];
-            float cx = camX + a[0];
-            float cy = camY + a[1];
+            float cx = camX + a[0] + LAYOUT_SHIFT_X;
+            float cy = camY + a[1] + LAYOUT_SHIFT_Y;
             float half = 14f * pat.scale;
             // Stars first (bright cubes, sized by brightness + twinkle).
             Vector3f[] pts = new Vector3f[pat.stars.length];
